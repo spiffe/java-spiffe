@@ -231,7 +231,7 @@ public class CachedJwtSource implements JwtSource {
         }
     }
 
-    // Check if the jwtSvids map contains the cacheKey, returns it if it does and the JWT SVID has not passed its half lifetime.
+    // Check if the jwtSvids map contains the cacheKey, returns it if it does and none of its JWT SVIDs has passed its half lifetime.
     // If the cache does not contain the key or the JWT SVID has passed its half lifetime, make a new FetchJWTSVID call to the Workload API,
     // adds the JWT SVIDs to the cache map and returns them.
     // Only one thread can fetch new JWT SVIDs and update the cache at a time.
@@ -240,7 +240,7 @@ public class CachedJwtSource implements JwtSource {
         ImmutablePair<SpiffeId, Set<String>> cacheKey = new ImmutablePair<>(subject, audiencesSet);
 
         List<JwtSvid> svidList = jwtSvids.get(cacheKey);
-        if (svidList != null && !svidList.isEmpty() && !isTokenPastHalfLifetime(svidList.get(0))) {
+        if (isFresh(svidList)) {
             return svidList;
         }
 
@@ -250,7 +250,7 @@ public class CachedJwtSource implements JwtSource {
             // If it does not exist or the JWT-SVID has passed half its lifetime, call the Workload API to fetch new JWT-SVIDs,
             // add them to the cache map, and return the list of JWT-SVIDs.
             svidList = jwtSvids.get(cacheKey);
-            if (svidList != null && !svidList.isEmpty() && !isTokenPastHalfLifetime(svidList.get(0))) {
+            if (isFresh(svidList)) {
                 return svidList;
             }
 
@@ -280,6 +280,21 @@ public class CachedJwtSource implements JwtSource {
             audiencesString = Collections.singleton(audience);
         }
         return audiencesString;
+    }
+
+    // A cached list is only served while every JWT SVID in it is within the first half of its lifetime. The SVIDs
+    // can have different lifetimes, so checking only the first one could return an SVID that is about to expire,
+    // or already has.
+    private boolean isFresh(List<JwtSvid> svidList) {
+        if (svidList == null || svidList.isEmpty()) {
+            return false;
+        }
+        for (JwtSvid svid : svidList) {
+            if (isTokenPastHalfLifetime(svid)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private boolean isTokenPastHalfLifetime(JwtSvid jwtSvid) {
