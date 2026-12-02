@@ -28,6 +28,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Date;
 import java.util.List;
@@ -214,6 +215,35 @@ class CachedJwtSourceTest {
         assertNotNull(svid);
         assertEquals(TEST_SUBJECT, svid.getSpiffeId());
         assertEquals(initialCallCount + 1, workloadApiClient.getFetchJwtSvidCallCount());
+    }
+
+    @Test
+    void testFetchJwtSvidsWithSubject_laterCachedJwtSvidPastHalfLifetime_refetches() throws JwtSvidException {
+        Set<String> audience = Collections.singleton(TEST_AUDIENCE);
+        KeyPair keyPair = TestUtils.generateECKeyPair(Curve.P_521);
+        Instant now = clock.instant();
+        // The first JWT SVID was just issued. The second one has a shorter lifetime and is past its half lifetime.
+        JwtSvid fresh = cachedJwtSvid(audience, now, now.plus(JWT_TTL), keyPair);
+        JwtSvid pastHalfLifetime = cachedJwtSvid(audience, now.minus(Duration.ofMinutes(4)), now.plus(Duration.ofMinutes(1)), keyPair);
+
+        jwtSource.putCachedJwtSvidsForTest(TEST_SUBJECT, audience, Arrays.asList(fresh, pastHalfLifetime));
+        int initialCallCount = workloadApiClient.getFetchJwtSvidCallCount();
+
+        List<JwtSvid> svids = jwtSource.fetchJwtSvids(TEST_SUBJECT, TEST_AUDIENCE);
+
+        assertEquals(initialCallCount + 1, workloadApiClient.getFetchJwtSvidCallCount());
+        assertFalse(svids.contains(pastHalfLifetime));
+    }
+
+    private static JwtSvid cachedJwtSvid(Set<String> audience, Instant issuedAt, Instant expiry, KeyPair keyPair)
+            throws JwtSvidException {
+        JWTClaimsSet claims = new JWTClaimsSet.Builder()
+                .subject(TEST_SUBJECT.toString())
+                .audience(new ArrayList<>(audience))
+                .issueTime(Date.from(issuedAt))
+                .expirationTime(Date.from(expiry))
+                .build();
+        return JwtSvid.parseInsecure(TestUtils.generateToken(claims, keyPair, "authority1"), audience);
     }
 
     @Test
