@@ -6,6 +6,7 @@ import io.spiffe.bundle.x509bundle.X509BundleSet;
 import io.spiffe.exception.BundleNotFoundException;
 import io.spiffe.exception.SocketEndpointAddressException;
 import io.spiffe.exception.WatcherException;
+import io.spiffe.exception.X509ContextException;
 import io.spiffe.exception.X509SourceException;
 import io.spiffe.spiffeid.TrustDomain;
 import io.spiffe.svid.x509svid.X509Svid;
@@ -232,7 +233,14 @@ public final class DefaultX509Source implements X509Source {
             public void onUpdate(final X509Context update) {
                 String spiffeIds = update.getX509Svids().stream().map(s -> s.getSpiffeId().toString()).collect(Collectors.joining(", "));
                 log.log(Level.INFO, String.format("Received X509Context update: %s", spiffeIds));
-                setX509Context(update);
+                try {
+                    setX509Context(update);
+                } catch (RuntimeException e) {
+                    // Rejected like a malformed update: an exception escaping here would cancel the gRPC watch,
+                    // and later rotations would never be applied.
+                    onError(new X509ContextException("Error applying X.509 Context update", e));
+                    return;
+                }
                 done.countDown();
             }
 
@@ -256,6 +264,9 @@ public final class DefaultX509Source implements X509Source {
             svidUpdate = update.getDefaultSvid();
         } else {
             svidUpdate = picker.apply(update.getX509Svids());
+        }
+        if (svidUpdate == null) {
+            throw new IllegalStateException("No X.509 SVID was selected from the X.509 Context update");
         }
 
         X509BundleSet bundleSet = update.getX509BundleSet();
@@ -281,7 +292,8 @@ public final class DefaultX509Source implements X509Source {
      * from the System property `spiffe.newX509Source.timeout'. If this is also not defined, no default timeout is applied.
      * <p>
      * <code>svidPicker</code>  Function to choose the X.509 SVID from the list returned by the Workload API.
-     * If it is not set, the default SVID is picked.
+     * If it is not set, the default SVID is picked. An update for which the picker returns null, or throws, is
+     * rejected: the source keeps its current SVID and bundles, or fails to initialize if it is the first update.
      * <p>
      * <code>workloadApiClient</code> A custom instance of a {@link WorkloadApiClient}, if it is not set, a new client
      * will be created.
