@@ -26,8 +26,10 @@ import java.nio.file.Paths;
 import java.time.Duration;
 import java.util.Collections;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static io.spiffe.utils.TestUtils.toUri;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -127,6 +129,48 @@ class DefaultX509SourceTest {
         X509Context update = X509Context.of(Collections.singletonList(initialSvid), X509BundleSet.of(Collections.singleton(updatedBundle)));
         workloadApiClient.x509ContextWatcher.onUpdate(update);
         assertSame(updatedBundle, x509Source.getBundleForTrustDomain(trustDomain));
+    }
+
+    @Test
+    void testPickerReturnsNull_afterInit_keepsX509ContextAndAppliesLaterUpdates() throws Exception {
+        AtomicBoolean pickNothing = new AtomicBoolean(false);
+        DefaultX509Source.X509SourceOptions options = DefaultX509Source.X509SourceOptions
+                .builder()
+                .workloadApiClient(workloadApiClient)
+                .svidPicker(list -> pickNothing.get() ? null : list.get(0))
+                .build();
+        TrustDomain trustDomain = TrustDomain.parse("example.org");
+
+        try (DefaultX509Source source = DefaultX509Source.newSource(options)) {
+            X509Svid initialSvid = source.getX509Svid();
+            X509Bundle initialBundle = source.getBundleForTrustDomain(trustDomain);
+            X509Bundle updatedBundle = new X509Bundle(trustDomain);
+            X509Context update = X509Context.of(Collections.singletonList(initialSvid), X509BundleSet.of(Collections.singleton(updatedBundle)));
+
+            // The picker selects nothing: the update is rejected as a whole and does not escape the watcher.
+            pickNothing.set(true);
+            assertDoesNotThrow(() -> workloadApiClient.x509ContextWatcher.onUpdate(update));
+            assertSame(initialSvid, source.getX509Svid());
+            assertSame(initialBundle, source.getBundleForTrustDomain(trustDomain));
+
+            pickNothing.set(false);
+            workloadApiClient.x509ContextWatcher.onUpdate(update);
+            assertSame(updatedBundle, source.getBundleForTrustDomain(trustDomain));
+        }
+    }
+
+    @Test
+    void newSource_pickerReturnsNull_fails() {
+        DefaultX509Source.X509SourceOptions options = DefaultX509Source.X509SourceOptions
+                .builder()
+                .workloadApiClient(new WorkloadApiClientStub())
+                .svidPicker(list -> null)
+                .build();
+
+        X509SourceException e = assertThrows(X509SourceException.class, () -> DefaultX509Source.newSource(options));
+        assertEquals("Error creating X.509 source", e.getMessage());
+        assertEquals("Error in X509Context watcher", e.getCause().getMessage());
+        assertEquals("Error applying X.509 Context update", e.getCause().getCause().getMessage());
     }
 
     @Test
