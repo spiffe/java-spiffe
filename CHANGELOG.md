@@ -9,6 +9,7 @@
 
 ### Fixed
 
+* Reconnect `watchX509Context`, `watchX509Bundles` and `watchJwtBundles` with backoff when the Workload API server completes the stream. A stream that ended without an error used to stop the watch without notifying the watcher, so a source kept serving its last SVID and bundles and never received another rotation. The watcher is notified with an `EOFException` cause when the retry limit is reached or the reconnection cannot be scheduled
 * Honor sub-second initialization timeouts in `DefaultX509Source`, `DefaultJwtSource` and `CachedJwtSource`. The `initTimeout` option and the `spiffe.newX509Source.timeout` and `spiffe.newJwtSource.timeout` system properties were truncated to whole seconds, so a timeout below one second failed `newSource` immediately
 * Fail `newSource` with `X509SourceException` or `JwtSourceException`, and keep the thread's interrupt status, when the calling thread is interrupted while waiting for the initial update. Without a timeout, `newSource` used to return a source that had no SVID or bundles yet
 
