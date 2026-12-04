@@ -12,6 +12,7 @@ import io.spiffe.workloadapi.grpc.SpiffeWorkloadAPIGrpc;
 import io.spiffe.workloadapi.grpc.Workload;
 import io.spiffe.workloadapi.retry.RetryHandler;
 
+import java.io.EOFException;
 import java.util.EnumSet;
 import java.util.Set;
 import java.util.logging.Level;
@@ -95,8 +96,8 @@ final class StreamObservers {
 
             @Override
             public void onCompleted() {
-                cancellableContext.close();
                 log.info(STREAM_IS_COMPLETED);
+                handleX509ContextRetry(streamCompletedByServer());
             }
         };
     }
@@ -161,8 +162,8 @@ final class StreamObservers {
 
             @Override
             public void onCompleted() {
-                cancellableContext.close();
                 log.info(STREAM_IS_COMPLETED);
+                handleX509BundlesRetry(streamCompletedByServer());
             }
         };
     }
@@ -225,10 +226,19 @@ final class StreamObservers {
 
             @Override
             public void onCompleted() {
-                cancellableContext.close();
                 log.info(STREAM_IS_COMPLETED);
+                handleJwtBundleRetry(streamCompletedByServer());
             }
         };
+    }
+
+    // The SPIFFE Workload API says that a client should establish a new
+    // connection when the server terminates one, so a watch whose stream the
+    // server completes reconnects as it does after a retryable error. This
+    // exception is the cause of the terminal error that the watcher receives
+    // when the watch cannot be retried.
+    private static EOFException streamCompletedByServer() {
+        return new EOFException("Workload API stream was completed by the server");
     }
 
     private static boolean isErrorNotRetryable(Throwable t) {

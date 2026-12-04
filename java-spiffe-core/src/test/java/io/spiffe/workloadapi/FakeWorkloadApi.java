@@ -39,6 +39,29 @@ class FakeWorkloadApi extends SpiffeWorkloadAPIImplBase {
     final String federatedBundle = "testdata/workloadapi/federated-bundle.pem";
     final String jwtBundle = "testdata/workloadapi/bundle.json";
 
+    // The methods of this fake complete each stream after one response. A
+    // running Workload API server keeps its watch streams open, and a client
+    // reconnects when one is completed. Tests that need a watch to stay on
+    // one stream wrap the response observer with this.
+    static <T> StreamObserver<T> withoutCompletion(StreamObserver<T> observer) {
+        return new StreamObserver<T>() {
+            @Override
+            public void onNext(T value) {
+                observer.onNext(value);
+            }
+
+            @Override
+            public void onError(Throwable error) {
+                observer.onError(error);
+            }
+
+            @Override
+            public void onCompleted() {
+                // Leave the stream open.
+            }
+        };
+    }
+
 
     // Loads cert, bundle and key from files and generates an X509SVIDResponse.
     @Override

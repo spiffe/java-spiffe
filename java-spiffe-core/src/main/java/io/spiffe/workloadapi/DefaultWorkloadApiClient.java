@@ -40,8 +40,11 @@ import static org.apache.commons.lang3.StringUtils.EMPTY;
  * <p>
  * Supports one-shot calls and watch updates for X.509 and JWT SVIDs and bundles.
  * <p>
- * The watch methods retry eligible errors with exponential backoff. Before the first successfully
- * delivered update, {@code PERMISSION_DENIED} is not reported while retries can be scheduled.
+ * The watch methods retry eligible errors with exponential backoff. A stream that the server completes
+ * without an error is retried the same way, and a terminal error for it has an {@code EOFException} cause.
+ * <p>
+ * Before the first successfully delivered update, {@code PERMISSION_DENIED} is not reported while
+ * retries can be scheduled.
  * After an update, the first denial is reported immediately to {@link Watcher#onError(Throwable)};
  * retries continue if the callback returns normally and the retry policy permits them.
  * Repeated denials are not reported again until another update is successfully delivered.
