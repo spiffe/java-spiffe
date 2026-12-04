@@ -9,6 +9,7 @@
 
 ### Fixed
 
+* Return every JWT-SVID without a hint from `fetchJwtSvids`. JWT-SVIDs with an empty hint were deduplicated as if they shared a hint, so only the first of them was returned. X.509-SVIDs already got this fix in #385
 * Honor sub-second initialization timeouts in `DefaultX509Source`, `DefaultJwtSource` and `CachedJwtSource`. The `initTimeout` option and the `spiffe.newX509Source.timeout` and `spiffe.newJwtSource.timeout` system properties were truncated to whole seconds, so a timeout below one second failed `newSource` immediately
 * Fail `newSource` with `X509SourceException` or `JwtSourceException`, and keep the thread's interrupt status, when the calling thread is interrupted while waiting for the initial update. Without a timeout, `newSource` used to return a source that had no SVID or bundles yet
 
