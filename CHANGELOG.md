@@ -9,6 +9,7 @@
 
 ### Fixed
 
+* Reject an X.509 Context update in `DefaultX509Source` when the `svidPicker` returns null or throws. The source kept a null SVID, so `getX509Svid()` returned null, and an exception from the picker escaped the watcher and cancelled the watch, so later rotations were never applied. The current SVID and bundles are now kept, and `newSource` fails if the first update is rejected
 * Honor sub-second initialization timeouts in `DefaultX509Source`, `DefaultJwtSource` and `CachedJwtSource`. The `initTimeout` option and the `spiffe.newX509Source.timeout` and `spiffe.newJwtSource.timeout` system properties were truncated to whole seconds, so a timeout below one second failed `newSource` immediately
 * Fail `newSource` with `X509SourceException` or `JwtSourceException`, and keep the thread's interrupt status, when the calling thread is interrupted while waiting for the initial update. Without a timeout, `newSource` used to return a source that had no SVID or bundles yet
 
