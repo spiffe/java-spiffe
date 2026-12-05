@@ -27,6 +27,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
@@ -211,6 +212,91 @@ class DefaultJwtSourceTest {
             assertEquals(Sets.newHashSet("aud1", "aud2", "aud3"), svids.get(1).getAudience());
         } catch (JwtSvidException e) {
             fail(e);
+        }
+    }
+
+    @Test
+    void testFetchJwtSvidWithoutSubject_svidPicker_returnsPickedSvid() throws Exception {
+        JwtSourceOptions options = JwtSourceOptions
+                .builder()
+                .workloadApiClient(workloadApiClient)
+                .svidPicker(svids -> svids.stream().filter(svid -> "internal".equals(svid.getHint())).findFirst().orElse(null))
+                .build();
+
+        try (JwtSource source = DefaultJwtSource.newSource(options)) {
+            JwtSvid svid = source.fetchJwtSvid("aud1", "aud2", "aud3");
+            assertEquals(SpiffeId.parse("spiffe://example.org/extra-workload-server"), svid.getSpiffeId());
+            assertEquals(Sets.newHashSet("aud1", "aud2", "aud3"), svid.getAudience());
+            assertEquals("internal", svid.getHint());
+        }
+    }
+
+    @Test
+    void testFetchJwtSvidWithSubject_svidPicker_picksFromSvidsOfSubject() throws Exception {
+        SpiffeId subject = SpiffeId.parse("spiffe://example.org/workload-server");
+        List<List<JwtSvid>> pickerCalls = new ArrayList<>();
+        JwtSourceOptions options = JwtSourceOptions
+                .builder()
+                .workloadApiClient(workloadApiClient)
+                .svidPicker(svids -> {
+                    pickerCalls.add(svids);
+                    return svids.get(0);
+                })
+                .build();
+
+        try (JwtSource source = DefaultJwtSource.newSource(options)) {
+            JwtSvid svid = source.fetchJwtSvid(subject, "aud1", "aud2", "aud3");
+            assertEquals(1, pickerCalls.size());
+            assertEquals(Collections.singletonList(svid), pickerCalls.get(0));
+            assertEquals(subject, svid.getSpiffeId());
+            assertEquals(Sets.newHashSet("aud1", "aud2", "aud3"), svid.getAudience());
+        }
+    }
+
+    @Test
+    void testFetchJwtSvid_svidPickerReturnsNull_throwsJwtSvidException() throws Exception {
+        JwtSourceOptions options = JwtSourceOptions
+                .builder()
+                .workloadApiClient(workloadApiClient)
+                .svidPicker(svids -> null)
+                .build();
+
+        try (JwtSource source = DefaultJwtSource.newSource(options)) {
+            JwtSvidException e = assertThrows(JwtSvidException.class, () -> source.fetchJwtSvid("aud1"));
+            assertEquals("No JWT SVID was selected from the JWT SVIDs returned by the Workload API", e.getMessage());
+
+            e = assertThrows(JwtSvidException.class,
+                    () -> source.fetchJwtSvid(SpiffeId.parse("spiffe://example.org/workload-server"), "aud1"));
+            assertEquals("No JWT SVID was selected from the JWT SVIDs returned by the Workload API", e.getMessage());
+        }
+    }
+
+    @Test
+    void testFetchJwtSvid_svidPicker_cannotModifySvids() throws Exception {
+        JwtSourceOptions options = JwtSourceOptions
+                .builder()
+                .workloadApiClient(workloadApiClient)
+                .svidPicker(svids -> svids.remove(0))
+                .build();
+
+        try (JwtSource source = DefaultJwtSource.newSource(options)) {
+            assertThrows(UnsupportedOperationException.class, () -> source.fetchJwtSvid("aud1"));
+        }
+    }
+
+    @Test
+    void testFetchJwtSvids_svidPicker_returnsAllSvids() throws Exception {
+        JwtSourceOptions options = JwtSourceOptions
+                .builder()
+                .workloadApiClient(workloadApiClient)
+                .svidPicker(svids -> svids.get(1))
+                .build();
+
+        try (JwtSource source = DefaultJwtSource.newSource(options)) {
+            List<JwtSvid> svids = source.fetchJwtSvids("aud1");
+            assertEquals(2, svids.size());
+            assertEquals(SpiffeId.parse("spiffe://example.org/workload-server"), svids.get(0).getSpiffeId());
+            assertEquals(SpiffeId.parse("spiffe://example.org/extra-workload-server"), svids.get(1).getSpiffeId());
         }
     }
 
