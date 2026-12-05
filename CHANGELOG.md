@@ -11,6 +11,7 @@
 
 * Honor sub-second initialization timeouts in `DefaultX509Source`, `DefaultJwtSource` and `CachedJwtSource`. The `initTimeout` option and the `spiffe.newX509Source.timeout` and `spiffe.newJwtSource.timeout` system properties were truncated to whole seconds, so a timeout below one second failed `newSource` immediately
 * Fail `newSource` with `X509SourceException` or `JwtSourceException`, and keep the thread's interrupt status, when the calling thread is interrupted while waiting for the initial update. Without a timeout, `newSource` used to return a source that had no SVID or bundles yet
+* Reject JWT-SVIDs that are not valid yet in `JwtSvid.parseAndValidate` and `JwtSvid.parseInsecure`, and so in `DefaultWorkloadApiClient`, which parses the JWT-SVIDs it fetches and validates with `parseInsecure`. The `nbf` (not before) claim was ignored, so a token was accepted before its `nbf` time, which RFC 7519 forbids. Tokens without an `nbf` claim, which SPIRE does not set by default, are not affected
 
 ## [0.9.0] - 2026-11-24
 
