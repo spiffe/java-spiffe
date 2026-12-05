@@ -163,18 +163,18 @@ If the JWT bundles cannot be fetched before the timeout expires, `newSource` thr
 
 A `JwtSource` is also a source of JWT bundles, so it can be used to validate the JWT-SVIDs received from other
 workloads. `JwtSvid.parseAndValidate` verifies the token signature with the JWT authorities of the trust domain of
-the token's subject, and checks that the token has not expired and that its `aud` claim contains all the expected
-audiences:
+the token's subject, and checks that the token has not expired, that its `nbf` (not before) time, if it has one, has
+been reached, and that its `aud` claim contains all the expected audiences:
 
 ```
     JwtSvid svid = JwtSvid.parseAndValidate(token, jwtSource, Collections.singleton("audience1"));
     SpiffeId peerSpiffeId = svid.getSpiffeId();
 ```
 
-It throws a `JwtSvidException` if the token is not a valid JWT-SVID, has expired, has an invalid signature or its
-`aud` claim does not contain the expected audiences, an `IllegalArgumentException` if the token is blank or cannot be
-parsed (or if the audience set is empty), a `BundleNotFoundException` if there is no JWT bundle for the
-trust domain of the subject, and an `AuthorityNotFoundException` if the bundle has no JWT authority with the key ID
+It throws a `JwtSvidException` if the token is not a valid JWT-SVID, has expired, is not valid yet, has an invalid
+signature or its `aud` claim does not contain the expected audiences, an `IllegalArgumentException` if the token is
+blank or cannot be parsed (or if the audience set is empty), a `BundleNotFoundException` if there is no JWT bundle for
+the trust domain of the subject, and an `AuthorityNotFoundException` if the bundle has no JWT authority with the key ID
 of the token. `JwtSvid.parseInsecure` parses and checks a token like `parseAndValidate`, but without verifying its
 signature.
 

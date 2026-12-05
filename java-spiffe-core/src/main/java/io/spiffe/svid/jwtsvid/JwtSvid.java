@@ -97,6 +97,7 @@ public class JwtSvid {
      * @return an instance of a {@link JwtSvid} with a SPIFFE ID parsed from the 'sub', audience from 'aud', and expiry
      * from 'exp' claim.
      * @throws JwtSvidException           when the token expired or the expiration claim is missing,
+     *                                    when the token has an 'nbf' (not before) claim with a time in the future,
      *                                    when the algorithm is not supported (See {@link JwtSignatureAlgorithm}),
      *                                    when the header 'kid' is missing,
      *                                    when the header 'typ' is present and is not 'JWT' or 'JOSE'
@@ -135,6 +136,7 @@ public class JwtSvid {
      * @return an instance of a {@link JwtSvid} with a SPIFFE ID parsed from the 'sub', audience from 'aud', and expiry
      * from 'exp' claim.
      * @throws JwtSvidException           when the token expired or the expiration claim is missing,
+     *                                    when the token has an 'nbf' (not before) claim with a time in the future,
      *                                    when the algorithm is not supported (See {@link JwtSignatureAlgorithm}),
      *                                    when the header 'kid' is missing,
      *                                    when the header 'typ' is present and is not 'JWT' or 'JOSE'
@@ -175,6 +177,7 @@ public class JwtSvid {
 
         final Date expirationTime = claimsSet.getExpirationTime();
         validateExpiration(expirationTime);
+        validateNotBefore(claimsSet.getNotBeforeTime());
 
         final SpiffeId spiffeId = getSpiffeIdOfSubject(claimsSet);
         final JwtBundle jwtBundle = jwtBundleSource.getBundleForTrustDomain(spiffeId.getTrustDomain());
@@ -199,6 +202,7 @@ public class JwtSvid {
      * @return an instance of a {@link JwtSvid} with a SPIFFE ID parsed from the 'sub', audience from 'aud', and expiry
      * from 'exp' claim.
      * @throws JwtSvidException         when the token expired or the expiration claim is missing,
+     *                                  when the token has an 'nbf' (not before) claim with a time in the future,
      *                                  when the 'aud' has an audience that is not in the audience provided as parameter,
      *                                  when the 'alg' is not supported (See {@link JwtSignatureAlgorithm}),
      *                                  when the header 'typ' is present and is not 'JWT' or 'JOSE'.
@@ -222,6 +226,7 @@ public class JwtSvid {
      * @return an instance of a {@link JwtSvid} with a SPIFFE ID parsed from the 'sub', audience from 'aud', and expiry
      * from 'exp' claim.
      * @throws JwtSvidException         when the token expired or the expiration claim is missing,
+     *                                  when the token has an 'nbf' (not before) claim with a time in the future,
      *                                  when the 'aud' has an audience that is not in the audience provided as parameter,
      *                                  when the 'alg' is not supported (See {@link JwtSignatureAlgorithm}),
      *                                  when the header 'typ' is present and is not 'JWT' or 'JOSE'.
@@ -247,6 +252,7 @@ public class JwtSvid {
 
         final Date expirationTime = claimsSet.getExpirationTime();
         validateExpiration(expirationTime);
+        validateNotBefore(claimsSet.getNotBeforeTime());
 
         SpiffeId spiffeId;
         spiffeId = getSpiffeIdOfSubject(claimsSet);
@@ -391,6 +397,13 @@ public class JwtSvid {
 
         if (expirationTime.before(new Date())) {
             throw new JwtSvidException("Token has expired");
+        }
+    }
+
+    // 'nbf' is optional, but a token that has one must not be accepted before that time (RFC 7519, section 4.1.5)
+    private static void validateNotBefore(final Date notBefore) throws JwtSvidException {
+        if (notBefore != null && notBefore.after(new Date())) {
+            throw new JwtSvidException("Token is not yet valid");
         }
     }
 

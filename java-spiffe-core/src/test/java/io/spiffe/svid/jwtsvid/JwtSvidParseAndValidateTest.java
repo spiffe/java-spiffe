@@ -128,6 +128,9 @@ class JwtSvidParseAndValidateTest {
         Set<String> audience = new HashSet<String>() {{add("audience1"); add("audience2");}};
 
         JWTClaimsSet claims = TestUtils.buildJWTClaimSet(audience, spiffeId.toString(), expiration);
+        // 'nbf' is a NumericDate in seconds: the current second has been reached when the test runs
+        Date notBefore = new Date((System.currentTimeMillis() / 1000) * 1000);
+        JWTClaimsSet claimsWithNotBefore = new JWTClaimsSet.Builder(claims).notBeforeTime(notBefore).build();
 
         return Stream.of(
                 Arguments.of(TestCase.builder()
@@ -195,6 +198,22 @@ class JwtSvidParseAndValidateTest {
                                 TestUtils.generateToken(claims, key1, "authority1"),
                                 null
                         ))
+                        .build()),
+                Arguments.of(TestCase.builder()
+                        .name("not before time reached")
+                        .jwtBundle(jwtBundle)
+                        .expectedAudience(audience)
+                        .generateToken(() -> TestUtils.generateToken(claimsWithNotBefore, key1, "authority1"))
+                        .expectedException(null)
+                        .expectedJwtSvid(newJwtSvidInstance(
+                                trustDomain.newSpiffeId("host"),
+                                audience,
+                                issuedAt,
+                                expiration,
+                                claimsWithNotBefore.getClaims(),
+                                TestUtils.generateToken(claimsWithNotBefore, key1, "authority1"),
+                                null
+                        ))
                         .build())
         );
     }
@@ -251,6 +270,15 @@ class JwtSvidParseAndValidateTest {
                         .expectedAudience(audience)
                         .generateToken(() -> TestUtils.generateToken(TestUtils.buildJWTClaimSet(audience, spiffeId.toString(), new Date()), key1, "authority1"))
                         .expectedException(new JwtSvidException("Token has expired"))
+                        .build()),
+                Arguments.of(TestCase.builder()
+                        .name("token not yet valid")
+                        .jwtBundle(jwtBundle)
+                        .expectedAudience(audience)
+                        .generateToken(() -> TestUtils.generateToken(new JWTClaimsSet.Builder(claims)
+                                .notBeforeTime(new Date(System.currentTimeMillis() + (30 * 60 * 1000)))
+                                .build(), key1, "authority1"))
+                        .expectedException(new JwtSvidException("Token is not yet valid"))
                         .build()),
                 Arguments.of(TestCase.builder()
                         .name("unexpected audience")
