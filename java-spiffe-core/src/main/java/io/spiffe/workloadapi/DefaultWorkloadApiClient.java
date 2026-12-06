@@ -460,14 +460,13 @@ public final class DefaultWorkloadApiClient implements WorkloadApiClient {
         ArrayList<JwtSvid> svids = new ArrayList<>(n);
         HashSet<String> hints = new HashSet<>();
         for (int i = 0; i < n; i++) {
+            final String hint = response.getSvids(i).getHint();
             // In the event of more than one JWTSVID message with the same hint value set, then the first message in the
-            // list SHOULD be selected.
-            if (hints.contains(response.getSvids(i).getHint())) {
+            // list SHOULD be selected. JWT-SVIDs without a hint are all kept.
+            if (!hint.isEmpty() && !hints.add(hint)) {
                 continue;
             }
-            JwtSvid svid = JwtSvid.parseInsecure(response.getSvids(i).getSvid(), audience, response.getSvids(i).getHint());
-            hints.add(svid.getHint());
-            svids.add(svid);
+            svids.add(JwtSvid.parseInsecure(response.getSvids(i).getSvid(), audience, hint));
         }
         return svids;
     }

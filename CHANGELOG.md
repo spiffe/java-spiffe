@@ -10,6 +10,8 @@
 ### Fixed
 
 * Reconnect `watchX509Context`, `watchX509Bundles` and `watchJwtBundles` with backoff when the Workload API server completes the stream. A stream that ended without an error used to stop the watch without notifying the watcher, so a source kept serving its last SVID and bundles and never received another rotation. The watcher is notified with an `EOFException` cause when the retry limit is reached or the reconnection cannot be scheduled
+* Refresh the JWT SVIDs cached by `CachedJwtSource` when any of them is past half its lifetime. Only the first SVID in a cached list was checked, so `fetchJwtSvids` could return an SVID with a shorter lifetime than the first one after its half lifetime, or even after it expired
+* Return every JWT-SVID without a hint from `fetchJwtSvids`. JWT-SVIDs with an empty hint were deduplicated as if they shared a hint, so only the first of them was returned. X.509-SVIDs already got this fix in #385
 * Honor sub-second initialization timeouts in `DefaultX509Source`, `DefaultJwtSource` and `CachedJwtSource`. The `initTimeout` option and the `spiffe.newX509Source.timeout` and `spiffe.newJwtSource.timeout` system properties were truncated to whole seconds, so a timeout below one second failed `newSource` immediately
 * Fail `newSource` with `X509SourceException` or `JwtSourceException`, and keep the thread's interrupt status, when the calling thread is interrupted while waiting for the initial update. Without a timeout, `newSource` used to return a source that had no SVID or bundles yet
 

@@ -400,7 +400,7 @@ class DefaultWorkloadApiClientTest {
             List<JwtSvid> jwtSvids = workloadApiClient.fetchJwtSvids("aud1", "aud2", "aud3");
             System.out.println(jwtSvids.toString());
             assertNotNull(jwtSvids);
-            assertEquals(jwtSvids.size(), 2);
+            assertEquals(3, jwtSvids.size());
             assertEquals(SpiffeId.parse("spiffe://example.org/workload-server"), jwtSvids.get(0).getSpiffeId());
             assertTrue(jwtSvids.get(0).getAudience().contains("aud1"));
             assertEquals(3, jwtSvids.get(0).getAudience().size());
@@ -409,6 +409,8 @@ class DefaultWorkloadApiClientTest {
             assertTrue(jwtSvids.get(1).getAudience().contains("aud1"));
             assertEquals(3, jwtSvids.get(1).getAudience().size());
             assertEquals("", jwtSvids.get(1).getHint());
+            assertEquals(SpiffeId.parse("spiffe://example.org/other-workload-server"), jwtSvids.get(2).getSpiffeId());
+            assertEquals("", jwtSvids.get(2).getHint());
         } catch (JwtSvidException e) {
             fail(e);
         }

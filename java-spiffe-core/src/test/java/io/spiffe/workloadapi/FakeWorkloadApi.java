@@ -145,6 +145,7 @@ class FakeWorkloadApi extends SpiffeWorkloadAPIImplBase {
         String spiffeId = request.getSpiffeId();
         String extraSpiffeId = "spiffe://example.org/extra-workload-server";
         String skippedSpiffeId = "spiffe://example.org/this-should-be-filtered-out";
+        String otherSpiffeId = "spiffe://example.org/other-workload-server";
         boolean firstOnly = true;
         if (StringUtils.isBlank(spiffeId)) {
             firstOnly = false;
@@ -162,10 +163,16 @@ class FakeWorkloadApi extends SpiffeWorkloadAPIImplBase {
         extraClaims.put("aud", getAudienceList(request.getAudienceList()));
         extraClaims.put("exp", expiration);
 
+        Map<String, Object> otherClaims = new HashMap<>();
+        otherClaims.put("sub", otherSpiffeId);
+        otherClaims.put("aud", getAudienceList(request.getAudienceList()));
+        otherClaims.put("exp", expiration);
+
         KeyPair keyPair = TestUtils.generateECKeyPair(Curve.P_521);
 
         String token = TestUtils.generateToken(claims, keyPair, "authority1");
         String extraToken = TestUtils.generateToken(extraClaims, keyPair, "authority1");
+        String otherToken = TestUtils.generateToken(otherClaims, keyPair, "authority1");
 
         Workload.JWTSVID jwtsvid = Workload.JWTSVID
                 .newBuilder()
@@ -178,6 +185,13 @@ class FakeWorkloadApi extends SpiffeWorkloadAPIImplBase {
                 .newBuilder()
                 .setSpiffeId(extraSpiffeId)
                 .setSvid(extraToken)
+                .build();
+
+        // A second JWT-SVID without a hint. Empty hints are not deduplicated, so the client must keep it.
+        Workload.JWTSVID otherJwtsvid = Workload.JWTSVID
+                .newBuilder()
+                .setSpiffeId(otherSpiffeId)
+                .setSvid(otherToken)
                 .build();
 
         // This JWT-SVID should be filtered out by the client because it has a non-unique hint and is not the first JWT-SVID in the response with this hint.
@@ -193,6 +207,7 @@ class FakeWorkloadApi extends SpiffeWorkloadAPIImplBase {
         builder.addSvids(skippedJWTSVID);
         if (!firstOnly) {
             builder.addSvids(extraJwtsvid);
+            builder.addSvids(otherJwtsvid);
         }
 
         Workload.JWTSVIDResponse response = builder.build();
