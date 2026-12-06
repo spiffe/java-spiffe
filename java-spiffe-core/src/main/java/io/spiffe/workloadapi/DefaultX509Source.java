@@ -292,8 +292,9 @@ public final class DefaultX509Source implements X509Source {
      * from the System property `spiffe.newX509Source.timeout'. If this is also not defined, no default timeout is applied.
      * <p>
      * <code>svidPicker</code>  Function to choose the X.509 SVID from the list returned by the Workload API.
-     * If it is not set, the default SVID is picked. An update for which the picker returns null, or throws, is
-     * rejected: the source keeps its current SVID and bundles, or fails to initialize if it is the first update.
+     * If it is not set, the default SVID is picked. An update for which the picker returns null, or throws a
+     * {@link RuntimeException}, is rejected: the source keeps its current SVID and bundles, or fails to initialize
+     * if it is the first update.
      * <p>
      * <code>workloadApiClient</code> A custom instance of a {@link WorkloadApiClient}, if it is not set, a new client
      * will be created.
