@@ -109,7 +109,7 @@ class DefaultWorkloadApiClientTest {
     }
 
     @Test
-    void testNewClient_customRetryExecutorService_schedulesRetriesAndIsShutdownOnClose() throws Exception {
+    void testNewClient_customRetryExecutorService_schedulesRetriesAndDiscardsThemOnClose() throws Exception {
         CountDownLatch retryScheduled = new CountDownLatch(1);
         ScheduledThreadPoolExecutor retryExecutorService = new ScheduledThreadPoolExecutor(1) {
             @Override
@@ -141,6 +141,7 @@ class DefaultWorkloadApiClientTest {
         }
 
         assertTrue(retryExecutorService.isShutdown());
+        assertTrue(retryExecutorService.getQueue().isEmpty(), "close must discard the pending retry");
     }
 
     @Test

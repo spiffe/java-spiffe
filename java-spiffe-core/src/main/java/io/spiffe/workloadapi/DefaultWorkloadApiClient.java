@@ -52,6 +52,10 @@ import static org.apache.commons.lang3.StringUtils.EMPTY;
  * <p>
  * Rejected updates are reported to {@code onError}; if that callback returns normally, the watch
  * remains active. An exception thrown by {@code onError} escapes the callback and prevents further retries.
+ * <p>
+ * Closing the client cancels its watches. A watch with an open stream reports a terminal error with a
+ * {@code CANCELLED} cause. A watch that is waiting to retry reports nothing, because its pending retry
+ * is discarded.
  */
 public final class DefaultWorkloadApiClient implements WorkloadApiClient {
 
@@ -387,7 +391,10 @@ public final class DefaultWorkloadApiClient implements WorkloadApiClient {
                     managedChannel.close();
                 }
 
-                retryExecutor.shutdown();
+                // Pending retries are discarded. A retry that ran after this point would
+                // find its watch cancelled and report an error to a watcher whose client
+                // is already closed.
+                retryExecutor.shutdownNow();
                 executorService.shutdown();
                 closed = true;
             }
@@ -515,7 +522,8 @@ public final class DefaultWorkloadApiClient implements WorkloadApiClient {
      * <p>
      * <code>retryExecutorService</code> A custom {@link ScheduledExecutorService} to schedule the retries to reconnect
      * to the Workload API. If it is not provided, an <code>Executors.newSingleThreadScheduledExecutor()</code> is used
-     * by default. The retryExecutorService provided will be shutdown when the WorkloadApiClient instance is closed.
+     * by default. The retryExecutorService provided will be shutdown when the WorkloadApiClient instance is closed,
+     * and the retries still pending in it are discarded.
      */
     public final static class ClientOptions {
 
