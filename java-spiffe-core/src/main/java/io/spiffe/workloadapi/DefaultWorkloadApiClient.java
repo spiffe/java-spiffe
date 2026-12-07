@@ -55,6 +55,11 @@ import static org.apache.commons.lang3.StringUtils.EMPTY;
  * <p>
  * Rejected updates are reported to {@code onError}; if that callback returns normally, the watch
  * remains active. An exception thrown by {@code onError} escapes the callback and prevents further retries.
+ * <p>
+ * Closing the client cancels its watches. A watch with an open stream reports a terminal error with a
+ * {@code CANCELLED} cause. A watch that is waiting to retry has its pending retry cancelled and normally
+ * reports nothing. A retry that is already running when the client is closed can still report a
+ * {@code CANCELLED} error.
  */
 public final class DefaultWorkloadApiClient implements WorkloadApiClient {
 
@@ -65,6 +70,7 @@ public final class DefaultWorkloadApiClient implements WorkloadApiClient {
     private final SpiffeWorkloadAPIBlockingStub workloadApiBlockingStub;
     private final ManagedChannelWrapper managedChannel;
     private final List<Context.CancellableContext> cancellableContexts;
+    private final List<RetryHandler> retryHandlers = Collections.synchronizedList(new ArrayList<>());
     private final ExponentialBackoffPolicy exponentialBackoffPolicy;
 
     // using a scheduled executor service to be able to schedule retries
@@ -190,6 +196,8 @@ public final class DefaultWorkloadApiClient implements WorkloadApiClient {
             assertOpen();
 
             final RetryHandler retryHandler = new RetryHandler(exponentialBackoffPolicy, retryExecutor);
+
+            this.retryHandlers.add(retryHandler);
             final Context.CancellableContext cancellableContext = Context.current().withCancellation();
 
             final StreamObserver<Workload.X509SVIDResponse> streamObserver =
@@ -223,6 +231,8 @@ public final class DefaultWorkloadApiClient implements WorkloadApiClient {
             assertOpen();
 
             final RetryHandler retryHandler = new RetryHandler(exponentialBackoffPolicy, retryExecutor);
+
+            this.retryHandlers.add(retryHandler);
             final Context.CancellableContext cancellableContext = Context.current().withCancellation();
 
             final StreamObserver<Workload.X509BundlesResponse> streamObserver =
@@ -358,6 +368,8 @@ public final class DefaultWorkloadApiClient implements WorkloadApiClient {
             assertOpen();
 
             RetryHandler retryHandler = new RetryHandler(exponentialBackoffPolicy, retryExecutor);
+
+            this.retryHandlers.add(retryHandler);
             Context.CancellableContext cancellableContext = Context.current().withCancellation();
 
             StreamObserver<Workload.JWTBundlesResponse> streamObserver = getJwtBundleStreamObserver(watcher, retryHandler, cancellableContext, workloadApiAsyncStub);
@@ -376,6 +388,18 @@ public final class DefaultWorkloadApiClient implements WorkloadApiClient {
         log.log(Level.FINE, "Closing WorkloadAPI client");
         synchronized (this) {
             if (!closed) {
+                // Retries that are waiting for their delay are cancelled first, so that no
+                // watch reconnects while the client is closing. Only the client's own retries
+                // are cancelled. Other tasks of a supplied retry executor still run.
+                final List<RetryHandler> handlers;
+                synchronized (retryHandlers) {
+                    handlers = new ArrayList<>(retryHandlers);
+                    retryHandlers.clear();
+                }
+                for (RetryHandler handler : handlers) {
+                    handler.cancel();
+                }
+
                 final List<Context.CancellableContext> contexts;
                 synchronized (cancellableContexts) {
                     contexts = new ArrayList<>(cancellableContexts);
@@ -519,6 +543,7 @@ public final class DefaultWorkloadApiClient implements WorkloadApiClient {
      * <code>retryExecutorService</code> A custom {@link ScheduledExecutorService} to schedule the retries to reconnect
      * to the Workload API. If it is not provided, an <code>Executors.newSingleThreadScheduledExecutor()</code> is used
      * by default. The retryExecutorService provided will be shutdown when the WorkloadApiClient instance is closed.
+     * The client cancels its own pending retries first. Other tasks submitted to the executor are not cancelled.
      */
     public final static class ClientOptions {
 

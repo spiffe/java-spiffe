@@ -27,6 +27,7 @@ import java.io.IOException;
 import java.lang.reflect.Field;
 import java.net.ServerSocket;
 import java.security.KeyPair;
+import java.time.Duration;
 import java.util.AbstractList;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -35,6 +36,7 @@ import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -113,29 +115,12 @@ class DefaultWorkloadApiClientTest {
     @Test
     void testNewClient_customRetryExecutorService_schedulesRetriesAndIsShutdownOnClose() throws Exception {
         CountDownLatch retryScheduled = new CountDownLatch(1);
-        ScheduledThreadPoolExecutor retryExecutorService = new ScheduledThreadPoolExecutor(1) {
-            @Override
-            public ScheduledFuture<?> schedule(Runnable command, long delay, TimeUnit unit) {
-                retryScheduled.countDown();
-                return super.schedule(command, delay, unit);
-            }
-        };
+        ScheduledThreadPoolExecutor retryExecutorService = retryExecutorNotifying(retryScheduled);
+        List<Throwable> watcherErrors = new CopyOnWriteArrayList<>();
 
-        int unusedPort;
-        try (ServerSocket serverSocket = new ServerSocket(0)) {
-            unusedPort = serverSocket.getLocalPort();
-        }
-
-        DefaultWorkloadApiClient.ClientOptions options =
-                DefaultWorkloadApiClient.ClientOptions
-                        .builder()
-                        .spiffeSocketPath("tcp://127.0.0.1:" + unusedPort)
-                        .retryExecutorService(retryExecutorService)
-                        .build();
-
-        WorkloadApiClient client = DefaultWorkloadApiClient.newClient(options);
+        WorkloadApiClient client = DefaultWorkloadApiClient.newClient(unreachableEndpointOptions(retryExecutorService));
         try {
-            client.watchX509Context(noopWatcher());
+            client.watchX509Context(errorRecordingWatcher(watcherErrors));
             assertTrue(retryScheduled.await(10, TimeUnit.SECONDS));
             assertFalse(retryExecutorService.isShutdown());
         } finally {
@@ -143,6 +128,77 @@ class DefaultWorkloadApiClientTest {
         }
 
         assertTrue(retryExecutorService.isShutdown());
+        // The pending retry has a one hour delay, so the executor only terminates
+        // in time if close cancelled it.
+        assertTrue(retryExecutorService.awaitTermination(10, TimeUnit.SECONDS),
+                "the pending retry kept the retry executor alive after close");
+        assertEquals(Collections.emptyList(), watcherErrors);
+    }
+
+    @Test
+    void testNewClient_customRetryExecutorService_closeLeavesUnrelatedTasksScheduled() throws Exception {
+        CountDownLatch retryScheduled = new CountDownLatch(1);
+        ScheduledThreadPoolExecutor retryExecutorService = retryExecutorNotifying(retryScheduled);
+
+        WorkloadApiClient client = DefaultWorkloadApiClient.newClient(unreachableEndpointOptions(retryExecutorService));
+        try {
+            client.watchX509Context(noopWatcher());
+            assertTrue(retryScheduled.await(10, TimeUnit.SECONDS));
+            ScheduledFuture<?> unrelatedTask = retryExecutorService.schedule(() -> { }, 1, TimeUnit.HOURS);
+
+            client.close();
+
+            assertFalse(unrelatedTask.isCancelled());
+            assertEquals(Collections.singletonList(unrelatedTask), new ArrayList<>(retryExecutorService.getQueue()),
+                    "close must cancel the client's pending retry and nothing else");
+        } finally {
+            client.close();
+            retryExecutorService.shutdownNow();
+        }
+    }
+
+    private static ScheduledThreadPoolExecutor retryExecutorNotifying(CountDownLatch retryScheduled) {
+        return new ScheduledThreadPoolExecutor(1) {
+            @Override
+            public ScheduledFuture<?> schedule(Runnable command, long delay, TimeUnit unit) {
+                ScheduledFuture<?> scheduled = super.schedule(command, delay, unit);
+                retryScheduled.countDown();
+                return scheduled;
+            }
+        };
+    }
+
+    // No server listens on the endpoint, so a watch fails with UNAVAILABLE and
+    // waits for a retry whose delay is far longer than any test.
+    private static DefaultWorkloadApiClient.ClientOptions unreachableEndpointOptions(
+            ScheduledThreadPoolExecutor retryExecutorService) throws IOException {
+        int unusedPort;
+        try (ServerSocket serverSocket = new ServerSocket(0)) {
+            unusedPort = serverSocket.getLocalPort();
+        }
+
+        return DefaultWorkloadApiClient.ClientOptions
+                .builder()
+                .spiffeSocketPath("tcp://127.0.0.1:" + unusedPort)
+                .exponentialBackoffPolicy(ExponentialBackoffPolicy.builder()
+                        .initialDelay(Duration.ofHours(1))
+                        .maxDelay(Duration.ofHours(1))
+                        .build())
+                .retryExecutorService(retryExecutorService)
+                .build();
+    }
+
+    private static <T> Watcher<T> errorRecordingWatcher(List<Throwable> errors) {
+        return new Watcher<T>() {
+            @Override
+            public void onUpdate(T update) {
+            }
+
+            @Override
+            public void onError(Throwable e) {
+                errors.add(e);
+            }
+        };
     }
 
     @Test
