@@ -164,7 +164,7 @@ If the JWT bundles cannot be fetched before the timeout expires, `newSource` thr
 A `JwtSource` is also a source of JWT bundles, so it can be used to validate the JWT-SVIDs received from other
 workloads. `JwtSvid.parseAndValidate` verifies the token signature with the JWT authorities of the trust domain of
 the token's subject, and checks that the token has not expired, that its `nbf` (not before) time, if it has one, has
-been reached, and that its `aud` claim contains all the expected audiences:
+been reached, allowing up to 60 seconds of clock skew, and that its `aud` claim contains all the expected audiences:
 
 ```
     JwtSvid svid = JwtSvid.parseAndValidate(token, jwtSource, Collections.singleton("audience1"));

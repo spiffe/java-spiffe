@@ -23,6 +23,7 @@ import java.security.PublicKey;
 import java.security.interfaces.ECPublicKey;
 import java.security.interfaces.RSAPublicKey;
 import java.text.ParseException;
+import java.time.Duration;
 import java.util.*;
 
 /**
@@ -68,6 +69,10 @@ public class JwtSvid {
     public static final String HEADER_TYP_JWT = "JWT";
     public static final String HEADER_TYP_JOSE = "JOSE";
 
+    // Clock skew allowed when checking the 'nbf' claim, the same as in go-spiffe. JWT-SVIDs are signed by the SPIRE
+    // server, so the clock of the workload checking a token can be a little behind the clock that set its 'nbf'.
+    private static final Duration NOT_BEFORE_LEEWAY = Duration.ofSeconds(60);
+
     private JwtSvid(SpiffeId spiffeId,
                     Set<String> audience,
                     Date issuedAt,
@@ -97,7 +102,8 @@ public class JwtSvid {
      * @return an instance of a {@link JwtSvid} with a SPIFFE ID parsed from the 'sub', audience from 'aud', and expiry
      * from 'exp' claim.
      * @throws JwtSvidException           when the token expired or the expiration claim is missing,
-     *                                    when the token has an 'nbf' (not before) claim with a time in the future,
+     *                                    when the token has an 'nbf' (not before) claim with a time more than 60 seconds
+     *                                    in the future,
      *                                    when the algorithm is not supported (See {@link JwtSignatureAlgorithm}),
      *                                    when the header 'kid' is missing,
      *                                    when the header 'typ' is present and is not 'JWT' or 'JOSE'
@@ -136,7 +142,8 @@ public class JwtSvid {
      * @return an instance of a {@link JwtSvid} with a SPIFFE ID parsed from the 'sub', audience from 'aud', and expiry
      * from 'exp' claim.
      * @throws JwtSvidException           when the token expired or the expiration claim is missing,
-     *                                    when the token has an 'nbf' (not before) claim with a time in the future,
+     *                                    when the token has an 'nbf' (not before) claim with a time more than 60 seconds
+     *                                    in the future,
      *                                    when the algorithm is not supported (See {@link JwtSignatureAlgorithm}),
      *                                    when the header 'kid' is missing,
      *                                    when the header 'typ' is present and is not 'JWT' or 'JOSE'
@@ -202,7 +209,8 @@ public class JwtSvid {
      * @return an instance of a {@link JwtSvid} with a SPIFFE ID parsed from the 'sub', audience from 'aud', and expiry
      * from 'exp' claim.
      * @throws JwtSvidException         when the token expired or the expiration claim is missing,
-     *                                  when the token has an 'nbf' (not before) claim with a time in the future,
+     *                                  when the token has an 'nbf' (not before) claim with a time more than 60 seconds
+     *                                  in the future,
      *                                  when the 'aud' has an audience that is not in the audience provided as parameter,
      *                                  when the 'alg' is not supported (See {@link JwtSignatureAlgorithm}),
      *                                  when the header 'typ' is present and is not 'JWT' or 'JOSE'.
@@ -226,7 +234,8 @@ public class JwtSvid {
      * @return an instance of a {@link JwtSvid} with a SPIFFE ID parsed from the 'sub', audience from 'aud', and expiry
      * from 'exp' claim.
      * @throws JwtSvidException         when the token expired or the expiration claim is missing,
-     *                                  when the token has an 'nbf' (not before) claim with a time in the future,
+     *                                  when the token has an 'nbf' (not before) claim with a time more than 60 seconds
+     *                                  in the future,
      *                                  when the 'aud' has an audience that is not in the audience provided as parameter,
      *                                  when the 'alg' is not supported (See {@link JwtSignatureAlgorithm}),
      *                                  when the header 'typ' is present and is not 'JWT' or 'JOSE'.
@@ -400,9 +409,15 @@ public class JwtSvid {
         }
     }
 
-    // 'nbf' is optional, but a token that has one must not be accepted before that time (RFC 7519, section 4.1.5)
+    // 'nbf' is optional, but a token that has one must not be accepted before that time (RFC 7519, section 4.1.5),
+    // allowing for NOT_BEFORE_LEEWAY of clock skew
     private static void validateNotBefore(final Date notBefore) throws JwtSvidException {
-        if (notBefore != null && notBefore.after(new Date())) {
+        if (notBefore == null) {
+            return;
+        }
+
+        final Date latestAcceptedNotBefore = new Date(System.currentTimeMillis() + NOT_BEFORE_LEEWAY.toMillis());
+        if (notBefore.after(latestAcceptedNotBefore)) {
             throw new JwtSvidException("Token is not yet valid");
         }
     }
