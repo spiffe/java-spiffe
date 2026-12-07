@@ -10,6 +10,7 @@ import org.mockito.MockitoAnnotations;
 import java.time.Duration;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -165,6 +166,34 @@ class RetryHandlerTest {
         retryHandler.scheduleRetry(runnable);
 
         verify(scheduledExecutorService).schedule(runnable, 1000, TimeUnit.MILLISECONDS);
+        assertEquals(0, retryHandler.getRetryCount());
+        assertEquals(Duration.ofSeconds(1), retryHandler.getNextDelay());
+    }
+
+    @Test
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    void testCancel_cancelsPendingRetryWithoutInterruptingIt() {
+        ScheduledFuture pendingRetry = mock(ScheduledFuture.class);
+        when(scheduledExecutorService.schedule(any(Runnable.class), anyLong(), any(TimeUnit.class)))
+                .thenReturn(pendingRetry);
+        RetryHandler retryHandler = new RetryHandler(ExponentialBackoffPolicy.DEFAULT, scheduledExecutorService);
+        assertTrue(retryHandler.tryScheduleRetry(() -> { }));
+
+        retryHandler.cancel();
+
+        verify(pendingRetry).cancel(false);
+        verify(scheduledExecutorService, never()).shutdown();
+        verify(scheduledExecutorService, never()).shutdownNow();
+    }
+
+    @Test
+    void testCancel_refusesFurtherRetries() {
+        RetryHandler retryHandler = new RetryHandler(ExponentialBackoffPolicy.DEFAULT, scheduledExecutorService);
+
+        retryHandler.cancel();
+
+        assertFalse(retryHandler.tryScheduleRetry(() -> { }));
+        verifyNoInteractions(scheduledExecutorService);
         assertEquals(0, retryHandler.getRetryCount());
         assertEquals(Duration.ofSeconds(1), retryHandler.getNextDelay());
     }
