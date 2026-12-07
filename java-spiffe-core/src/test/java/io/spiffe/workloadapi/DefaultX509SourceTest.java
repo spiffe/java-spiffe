@@ -26,8 +26,11 @@ import java.nio.file.Paths;
 import java.time.Duration;
 import java.util.Collections;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static io.spiffe.utils.TestUtils.toUri;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -130,6 +133,48 @@ class DefaultX509SourceTest {
     }
 
     @Test
+    void testPickerReturnsNull_afterInit_keepsX509ContextAndAppliesLaterUpdates() throws Exception {
+        AtomicBoolean pickNothing = new AtomicBoolean(false);
+        DefaultX509Source.X509SourceOptions options = DefaultX509Source.X509SourceOptions
+                .builder()
+                .workloadApiClient(workloadApiClient)
+                .svidPicker(list -> pickNothing.get() ? null : list.get(0))
+                .build();
+        TrustDomain trustDomain = TrustDomain.parse("example.org");
+
+        try (DefaultX509Source source = DefaultX509Source.newSource(options)) {
+            X509Svid initialSvid = source.getX509Svid();
+            X509Bundle initialBundle = source.getBundleForTrustDomain(trustDomain);
+            X509Bundle updatedBundle = new X509Bundle(trustDomain);
+            X509Context update = X509Context.of(Collections.singletonList(initialSvid), X509BundleSet.of(Collections.singleton(updatedBundle)));
+
+            // The picker selects nothing: the update is rejected as a whole and does not escape the watcher.
+            pickNothing.set(true);
+            assertDoesNotThrow(() -> workloadApiClient.x509ContextWatcher.onUpdate(update));
+            assertSame(initialSvid, source.getX509Svid());
+            assertSame(initialBundle, source.getBundleForTrustDomain(trustDomain));
+
+            pickNothing.set(false);
+            workloadApiClient.x509ContextWatcher.onUpdate(update);
+            assertSame(updatedBundle, source.getBundleForTrustDomain(trustDomain));
+        }
+    }
+
+    @Test
+    void newSource_pickerReturnsNull_fails() {
+        DefaultX509Source.X509SourceOptions options = DefaultX509Source.X509SourceOptions
+                .builder()
+                .workloadApiClient(new WorkloadApiClientStub())
+                .svidPicker(list -> null)
+                .build();
+
+        X509SourceException e = assertThrows(X509SourceException.class, () -> DefaultX509Source.newSource(options));
+        assertEquals("Error creating X.509 source", e.getMessage());
+        assertEquals("Error in X509Context watcher", e.getCause().getMessage());
+        assertEquals("Error applying X.509 Context update", e.getCause().getCause().getMessage());
+    }
+
+    @Test
     void testWatchX509Context_corruptedUpdate_laterUpdatesAreApplied() throws Exception {
         byte[] svid = Files.readAllBytes(Paths.get(toUri("testdata/workloadapi/svid.der")));
         byte[] key = Files.readAllBytes(Paths.get(toUri("testdata/workloadapi/svid.key.der")));
@@ -147,6 +192,49 @@ class DefaultX509SourceTest {
         DefaultX509Source.X509SourceOptions options = DefaultX509Source.X509SourceOptions.builder().workloadApiClient(client).build();
 
         try (DefaultX509Source source = DefaultX509Source.newSource(options)) {
+            assertEquals("rotated", source.getX509Svid().getHint());
+        }
+    }
+
+    @Test
+    void testWatchX509Context_pickerThrows_laterUpdatesAreApplied() throws Exception {
+        byte[] svid = Files.readAllBytes(Paths.get(toUri("testdata/workloadapi/svid.der")));
+        byte[] key = Files.readAllBytes(Paths.get(toUri("testdata/workloadapi/svid.key.der")));
+        byte[] bundle = Files.readAllBytes(Paths.get(toUri("testdata/workloadapi/bundle.der")));
+        AtomicReference<StreamObserver<Workload.X509SVIDResponse>> stream = new AtomicReference<>();
+        SpiffeWorkloadAPIGrpc.SpiffeWorkloadAPIImplBase fakeWorkloadApi = new SpiffeWorkloadAPIGrpc.SpiffeWorkloadAPIImplBase() {
+            @Override
+            public void fetchX509SVID(Workload.X509SVIDRequest request, StreamObserver<Workload.X509SVIDResponse> responseObserver) {
+                stream.set(responseObserver);
+                responseObserver.onNext(newX509SvidResponse(svid, key, bundle, "initial"));
+            }
+        };
+        DefaultWorkloadApiClient client = WorkloadApiClientTestUtil.create(fakeWorkloadApi, new GrpcCleanupRule());
+        AtomicBoolean pickerThrew = new AtomicBoolean(false);
+        DefaultX509Source.X509SourceOptions options = DefaultX509Source.X509SourceOptions
+                .builder()
+                .workloadApiClient(client)
+                .svidPicker(list -> {
+                    if ("bad".equals(list.get(0).getHint())) {
+                        pickerThrew.set(true);
+                        throw new IllegalArgumentException("picker failure");
+                    }
+                    return list.get(0);
+                })
+                .build();
+
+        try (DefaultX509Source source = DefaultX509Source.newSource(options)) {
+            assertEquals("initial", source.getX509Svid().getHint());
+
+            // Sent after newSource returns, so the picker sees them on the running watch.
+            stream.get().onNext(newX509SvidResponse(svid, key, bundle, "bad"));
+            stream.get().onNext(newX509SvidResponse(svid, key, bundle, "rotated"));
+
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (!"rotated".equals(source.getX509Svid().getHint()) && System.nanoTime() < deadline) {
+                Thread.sleep(10);
+            }
+            assertTrue(pickerThrew.get());
             assertEquals("rotated", source.getX509Svid().getHint());
         }
     }

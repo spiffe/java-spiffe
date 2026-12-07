@@ -133,7 +133,7 @@ class DefaultWorkloadApiClientPermissionDeniedRetryTest {
                 }
                 return;
             }
-            super.fetchX509SVID(request, responseObserver);
+            super.fetchX509SVID(request, withoutCompletion(responseObserver));
         }
 
         @Override
@@ -148,7 +148,7 @@ class DefaultWorkloadApiClientPermissionDeniedRetryTest {
                 }
                 return;
             }
-            super.fetchX509Bundles(request, responseObserver);
+            super.fetchX509Bundles(request, withoutCompletion(responseObserver));
         }
 
         @Override
@@ -163,7 +163,7 @@ class DefaultWorkloadApiClientPermissionDeniedRetryTest {
                 }
                 return;
             }
-            super.fetchJWTBundles(request, responseObserver);
+            super.fetchJWTBundles(request, withoutCompletion(responseObserver));
         }
 
         private static <T> StreamObserver<T> permissionDeniedOnCompletion(StreamObserver<T> observer) {
