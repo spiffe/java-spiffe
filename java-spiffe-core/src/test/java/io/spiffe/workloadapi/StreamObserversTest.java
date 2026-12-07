@@ -329,6 +329,50 @@ class StreamObserversTest {
     @ParameterizedTest
     @EnumSource(WatchType.class)
     @SuppressWarnings("rawtypes")
+    void cancelledByServerSchedulesWatchRetry(WatchType watchType) {
+        Watcher watcher = mock(Watcher.class);
+        RetryHandler retryHandler = mock(RetryHandler.class);
+        when(retryHandler.shouldRetry()).thenReturn(true);
+        when(retryHandler.tryScheduleRetry(any(Runnable.class))).thenReturn(true);
+
+        Context.CancellableContext cancellableContext = Context.current().withCancellation();
+        try {
+            StreamObserver<?> streamObserver =
+                    newStreamObserver(watchType, watcher, retryHandler, cancellableContext);
+            // what a client sees when the server resets the stream, e.g. RST_STREAM with CANCEL on shutdown
+            streamObserver.onError(Status.CANCELLED.withDescription("RST_STREAM closed stream").asRuntimeException());
+
+            verify(retryHandler).shouldRetry();
+            verify(retryHandler).tryScheduleRetry(any(Runnable.class));
+            verify(watcher, never()).onError(any(Throwable.class));
+        } finally {
+            cancellableContext.close();
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(WatchType.class)
+    @SuppressWarnings("rawtypes")
+    void cancelledByClientStopsWatch(WatchType watchType) {
+        Watcher watcher = mock(Watcher.class);
+        RetryHandler retryHandler = mock(RetryHandler.class);
+
+        Context.CancellableContext cancellableContext = Context.current().withCancellation();
+        StreamObserver<?> streamObserver =
+                newStreamObserver(watchType, watcher, retryHandler, cancellableContext);
+        cancellableContext.close();
+        streamObserver.onError(Status.CANCELLED.asRuntimeException());
+
+        ArgumentCaptor<Throwable> errorCaptor = ArgumentCaptor.forClass(Throwable.class);
+        verify(watcher).onError(errorCaptor.capture());
+        assertInstanceOf(watchType.errorType, errorCaptor.getValue());
+        verify(retryHandler, never()).shouldRetry();
+        verify(retryHandler, never()).tryScheduleRetry(any(Runnable.class));
+    }
+
+    @ParameterizedTest
+    @EnumSource(WatchType.class)
+    @SuppressWarnings("rawtypes")
     void exhaustedRetriesReportTypedError(WatchType watchType) {
         Watcher watcher = mock(Watcher.class);
         RetryHandler retryHandler = mock(RetryHandler.class);
@@ -454,7 +498,6 @@ class StreamObserversTest {
         return Stream.of(WatchType.values())
                 .flatMap(watchType -> Stream.of(
                                 Status.Code.INVALID_ARGUMENT,
-                                Status.Code.CANCELLED,
                                 Status.Code.UNAUTHENTICATED,
                                 Status.Code.UNIMPLEMENTED,
                                 Status.Code.FAILED_PRECONDITION)
