@@ -17,8 +17,10 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 
+import java.io.EOFException;
 import java.util.stream.Stream;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -103,7 +105,7 @@ class StreamObserversTest {
     }
 
     @ParameterizedTest
-    @MethodSource("permissionDeniedRetryFailureCases")
+    @MethodSource("retryFailureCases")
     @SuppressWarnings({"rawtypes", "unchecked"})
     void permissionDeniedRetryFailureReportsDenialAndTerminalError(WatchType watchType, boolean shouldRetry) {
         Watcher watcher = mock(Watcher.class);
@@ -146,7 +148,7 @@ class StreamObserversTest {
     }
 
     @ParameterizedTest
-    @MethodSource("permissionDeniedRetryFailureCases")
+    @MethodSource("retryFailureCases")
     @SuppressWarnings({"rawtypes", "unchecked"})
     void repeatedDenialRetryFailureReportsTerminalError(WatchType watchType, boolean shouldRetry) {
         Watcher watcher = mock(Watcher.class);
@@ -189,7 +191,7 @@ class StreamObserversTest {
     }
 
     @ParameterizedTest
-    @MethodSource("permissionDeniedRetryFailureCases")
+    @MethodSource("retryFailureCases")
     @SuppressWarnings("rawtypes")
     void permissionDeniedBeforeUpdateReportsOnlyTerminalError(WatchType watchType, boolean shouldRetry) {
         Watcher watcher = mock(Watcher.class);
@@ -225,7 +227,7 @@ class StreamObserversTest {
     }
 
     @ParameterizedTest
-    @MethodSource("permissionDeniedRetryFailureCases")
+    @MethodSource("retryFailureCases")
     @SuppressWarnings("rawtypes")
     void distinctRetryFailureAfterReportedDenialNotifiesWatcher(WatchType watchType, boolean shouldRetry) {
         Watcher watcher = mock(Watcher.class);
@@ -371,7 +373,57 @@ class StreamObserversTest {
         }
     }
 
-    private static Stream<Arguments> permissionDeniedRetryFailureCases() {
+    @ParameterizedTest
+    @EnumSource(WatchType.class)
+    @SuppressWarnings("rawtypes")
+    void completedStreamSchedulesWatchRetry(WatchType watchType) {
+        Watcher watcher = mock(Watcher.class);
+        RetryHandler retryHandler = mock(RetryHandler.class);
+        when(retryHandler.shouldRetry()).thenReturn(true);
+        when(retryHandler.tryScheduleRetry(any(Runnable.class))).thenReturn(true);
+
+        Context.CancellableContext cancellableContext = Context.current().withCancellation();
+        try {
+            StreamObserver<?> streamObserver =
+                    newStreamObserver(watchType, watcher, retryHandler, cancellableContext);
+            streamObserver.onCompleted();
+
+            verify(retryHandler).shouldRetry();
+            verify(retryHandler).tryScheduleRetry(any(Runnable.class));
+            verify(watcher, never()).onError(any(Throwable.class));
+            assertFalse(cancellableContext.isCancelled());
+        } finally {
+            cancellableContext.close();
+        }
+    }
+
+    @ParameterizedTest
+    @MethodSource("retryFailureCases")
+    @SuppressWarnings("rawtypes")
+    void completedStreamReportsTypedErrorWhenRetryCannotContinue(WatchType watchType, boolean shouldRetry) {
+        Watcher watcher = mock(Watcher.class);
+        RetryHandler retryHandler = mock(RetryHandler.class);
+        when(retryHandler.shouldRetry()).thenReturn(shouldRetry);
+        if (shouldRetry) {
+            when(retryHandler.tryScheduleRetry(any(Runnable.class))).thenReturn(false);
+        }
+
+        Context.CancellableContext cancellableContext = Context.current().withCancellation();
+        try {
+            StreamObserver<?> streamObserver =
+                    newStreamObserver(watchType, watcher, retryHandler, cancellableContext);
+            streamObserver.onCompleted();
+
+            ArgumentCaptor<Throwable> errorCaptor = ArgumentCaptor.forClass(Throwable.class);
+            verify(watcher).onError(errorCaptor.capture());
+            assertInstanceOf(watchType.errorType, errorCaptor.getValue());
+            assertInstanceOf(EOFException.class, errorCaptor.getValue().getCause());
+        } finally {
+            cancellableContext.close();
+        }
+    }
+
+    private static Stream<Arguments> retryFailureCases() {
         return Stream.of(WatchType.values())
                 .flatMap(watchType -> Stream.of(false, true)
                         .map(shouldRetry -> Arguments.of(watchType, shouldRetry)));
@@ -383,38 +435,19 @@ class StreamObserversTest {
         switch (watchType) {
             case X509_CONTEXT:
                 service.fetchX509SVID(Workload.X509SVIDRequest.getDefaultInstance(),
-                        withoutCompletion((StreamObserver<Workload.X509SVIDResponse>) observer));
+                        FakeWorkloadApi.withoutCompletion((StreamObserver<Workload.X509SVIDResponse>) observer));
                 break;
             case X509_BUNDLES:
                 service.fetchX509Bundles(Workload.X509BundlesRequest.getDefaultInstance(),
-                        withoutCompletion((StreamObserver<Workload.X509BundlesResponse>) observer));
+                        FakeWorkloadApi.withoutCompletion((StreamObserver<Workload.X509BundlesResponse>) observer));
                 break;
             case JWT_BUNDLES:
                 service.fetchJWTBundles(Workload.JWTBundlesRequest.getDefaultInstance(),
-                        withoutCompletion((StreamObserver<Workload.JWTBundlesResponse>) observer));
+                        FakeWorkloadApi.withoutCompletion((StreamObserver<Workload.JWTBundlesResponse>) observer));
                 break;
             default:
                 throw new IllegalArgumentException("Unsupported watch type: " + watchType);
         }
-    }
-
-    private static <T> StreamObserver<T> withoutCompletion(StreamObserver<T> observer) {
-        return new StreamObserver<T>() {
-            @Override
-            public void onNext(T value) {
-                observer.onNext(value);
-            }
-
-            @Override
-            public void onError(Throwable error) {
-                observer.onError(error);
-            }
-
-            @Override
-            public void onCompleted() {
-                // Leave the watch open for the next update or error.
-            }
-        };
     }
 
     private static Stream<Arguments> nonRetryableStatusCases() {
