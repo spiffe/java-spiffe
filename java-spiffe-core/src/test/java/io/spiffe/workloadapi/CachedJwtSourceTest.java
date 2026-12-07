@@ -38,6 +38,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static io.spiffe.workloadapi.WorkloadApiClientStub.JWT_TTL;
 import static org.junit.jupiter.api.Assertions.*;
@@ -503,6 +504,131 @@ class CachedJwtSourceTest {
             assertTrue(workloadApiClient.closed);
         } catch (JwtSvidException e) {
             fail(e);
+        }
+    }
+
+    @Test
+    void testFetchJwtSvidWithoutSubject_svidPicker_picksFromCachedSvids() throws Exception {
+        AtomicInteger pickerCalls = new AtomicInteger();
+        JwtSourceOptions options = JwtSourceOptions
+                .builder()
+                .workloadApiClient(workloadApiClient)
+                .svidPicker(svids -> {
+                    pickerCalls.incrementAndGet();
+                    return svids.stream().filter(svid -> "internal".equals(svid.getHint())).findFirst().orElse(null);
+                })
+                .build();
+
+        try (CachedJwtSource source = (CachedJwtSource) CachedJwtSource.newSource(options)) {
+            source.setClock(clock);
+
+            JwtSvid svid = source.fetchJwtSvid("aud1", "aud2", "aud3");
+            assertEquals(SpiffeId.parse("spiffe://example.org/extra-workload-server"), svid.getSpiffeId());
+            assertEquals(Sets.newHashSet("aud1", "aud2", "aud3"), svid.getAudience());
+            assertEquals("internal", svid.getHint());
+            assertEquals(1, workloadApiClient.getFetchJwtSvidCallCount());
+
+            // served from the cache: the picker chooses again from the cached JWT SVIDs
+            JwtSvid cachedSvid = source.fetchJwtSvid("aud3", "aud2", "aud1");
+            assertSame(svid, cachedSvid);
+            assertEquals(1, workloadApiClient.getFetchJwtSvidCallCount());
+            assertEquals(2, pickerCalls.get());
+        }
+    }
+
+    @Test
+    void testFetchJwtSvidWithSubject_svidPicker_picksFromCachedSvidsOfSubject() throws Exception {
+        List<List<JwtSvid>> pickerCalls = new ArrayList<>();
+        JwtSourceOptions options = JwtSourceOptions
+                .builder()
+                .workloadApiClient(workloadApiClient)
+                .svidPicker(svids -> {
+                    pickerCalls.add(svids);
+                    return svids.get(0);
+                })
+                .build();
+
+        try (CachedJwtSource source = (CachedJwtSource) CachedJwtSource.newSource(options)) {
+            source.setClock(clock);
+
+            JwtSvid svid = source.fetchJwtSvid(TEST_SUBJECT, TEST_AUDIENCE);
+            assertEquals(TEST_SUBJECT, svid.getSpiffeId());
+            assertEquals(1, pickerCalls.size());
+            assertEquals(Collections.singletonList(svid), pickerCalls.get(0));
+        }
+    }
+
+    @Test
+    void testFetchJwtSvid_svidPickerReturnsNull_throwsJwtSvidException() throws Exception {
+        JwtSourceOptions options = JwtSourceOptions
+                .builder()
+                .workloadApiClient(workloadApiClient)
+                .svidPicker(svids -> null)
+                .build();
+
+        try (CachedJwtSource source = (CachedJwtSource) CachedJwtSource.newSource(options)) {
+            source.setClock(clock);
+
+            JwtSvidException e = assertThrows(JwtSvidException.class, () -> source.fetchJwtSvid(TEST_AUDIENCE));
+            assertEquals("No JWT SVID was selected from the JWT SVIDs returned by the Workload API", e.getMessage());
+
+            e = assertThrows(JwtSvidException.class, () -> source.fetchJwtSvid(TEST_SUBJECT, TEST_AUDIENCE));
+            assertEquals("No JWT SVID was selected from the JWT SVIDs returned by the Workload API", e.getMessage());
+
+            // the JWT SVIDs fetched for the audience are still cached
+            assertEquals(2, source.fetchJwtSvids(TEST_AUDIENCE).size());
+            assertEquals(2, workloadApiClient.getFetchJwtSvidCallCount());
+        }
+    }
+
+    @Test
+    void testFetchJwtSvid_svidPickerModifyingSvids_doesNotChangeCache() throws Exception {
+        JwtSourceOptions options = JwtSourceOptions
+                .builder()
+                .workloadApiClient(workloadApiClient)
+                .svidPicker(svids -> svids.remove(0))
+                .build();
+
+        try (CachedJwtSource source = (CachedJwtSource) CachedJwtSource.newSource(options)) {
+            source.setClock(clock);
+
+            JwtSvidException e = assertThrows(JwtSvidException.class, () -> source.fetchJwtSvid(TEST_AUDIENCE));
+            assertEquals("Error selecting a JWT SVID from the JWT SVIDs returned by the Workload API", e.getMessage());
+            assertTrue(e.getCause() instanceof UnsupportedOperationException);
+
+            List<JwtSvid> svids = source.fetchJwtSvids(TEST_AUDIENCE);
+            assertEquals(2, svids.size());
+            assertEquals(1, workloadApiClient.getFetchJwtSvidCallCount());
+        }
+    }
+
+    @Test
+    void testFetchJwtSvidWithSubject_svidPicker_pickedCachedJwtSvidExpired_refetches() throws Exception {
+        JwtSourceOptions options = JwtSourceOptions
+                .builder()
+                .workloadApiClient(workloadApiClient)
+                .svidPicker(svids -> svids.get(svids.size() - 1))
+                .build();
+
+        try (CachedJwtSource source = (CachedJwtSource) CachedJwtSource.newSource(options)) {
+            Set<String> audience = Collections.singleton(TEST_AUDIENCE);
+            KeyPair keyPair = TestUtils.generateECKeyPair(Curve.P_521);
+            Instant now = clock.instant();
+            // The picker selects the last cached JWT SVID, which has a shorter lifetime than the first one.
+            JwtSvid longLived = cachedJwtSvid(audience, now, now.plus(Duration.ofHours(1)), keyPair);
+            JwtSvid shortLived = cachedJwtSvid(audience, now, now.plus(JWT_TTL), keyPair);
+            source.putCachedJwtSvidsForTest(TEST_SUBJECT, audience, Arrays.asList(longLived, shortLived));
+
+            // The picked JWT SVID has expired, while the first one is still within the first half of its lifetime.
+            Clock later = Clock.offset(clock, JWT_TTL.plus(Duration.ofSeconds(1)));
+            source.setClock(later);
+            workloadApiClient.setClock(later);
+
+            JwtSvid svid = source.fetchJwtSvid(TEST_SUBJECT, TEST_AUDIENCE);
+
+            assertEquals(1, workloadApiClient.getFetchJwtSvidCallCount());
+            assertNotSame(shortLived, svid);
+            assertTrue(svid.getExpiry().toInstant().isAfter(later.instant()));
         }
     }
 

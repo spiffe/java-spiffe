@@ -10,11 +10,13 @@ import io.spiffe.svid.jwtsvid.JwtSvid;
 
 import java.io.IOException;
 import java.time.Duration;
+import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -36,11 +38,13 @@ public class DefaultJwtSource implements JwtSource {
     private volatile JwtBundleSet bundles;
 
     private final WorkloadApiClient workloadApiClient;
+    private final Function<List<JwtSvid>, JwtSvid> picker;
     private volatile boolean closed;
 
     // private constructor
-    private DefaultJwtSource(final WorkloadApiClient workloadApiClient) {
+    private DefaultJwtSource(final WorkloadApiClient workloadApiClient, final Function<List<JwtSvid>, JwtSvid> svidPicker) {
         this.workloadApiClient = workloadApiClient;
+        this.picker = svidPicker;
     }
 
     /**
@@ -54,6 +58,8 @@ public class DefaultJwtSource implements JwtSource {
      * with a nonzero {@code initTimeout}, or set the timeout system property.
      * <p>
      * It uses the default address socket endpoint from the environment variable to get the Workload API address.
+     * <p>
+     * The <code>fetchJwtSvid</code> methods return the first JWT SVID that comes in the Workload API response.
      *
      * @return an instance of {@link DefaultJwtSource}, with the JWT bundles initialized
      * @throws SocketEndpointAddressException if the address to the Workload API is not valid
@@ -80,6 +86,9 @@ public class DefaultJwtSource implements JwtSource {
      * <p>
      * The {@link WorkloadApiClient} can be provided in the options, if it is not,
      * a new client is created.
+     * <p>
+     * If no SVID picker is provided in the options, the <code>fetchJwtSvid</code> methods return the first JWT SVID
+     * that comes in the Workload API response.
      *
      * @param options {@link JwtSourceOptions}
      * @return an instance of {@link DefaultJwtSource}, with the JWT bundles initialized
@@ -98,7 +107,7 @@ public class DefaultJwtSource implements JwtSource {
                 ? options.getWorkloadApiClient()
                 : createClient(options);
 
-        DefaultJwtSource jwtSource = new DefaultJwtSource(workloadApiClient);
+        DefaultJwtSource jwtSource = new DefaultJwtSource(workloadApiClient, options.getSvidPicker());
 
         try {
             jwtSource.init(initTimeout);
@@ -113,18 +122,38 @@ public class DefaultJwtSource implements JwtSource {
         return jwtSource;
     }
 
+    /**
+     * Fetches a new JWT SVID from the Workload API for the given audiences.
+     * <p>
+     * If the source has an SVID picker, it chooses the JWT SVID from all the JWT SVIDs returned by the Workload API.
+     * Otherwise, the first one is returned.
+     *
+     * @return a {@link JwtSvid}
+     * @throws JwtSvidException      if there is an error fetching the JWT SVID, or if the SVID picker returns null
+     *                               or throws
+     * @throws IllegalStateException if the source is closed
+     */
     @Override
     public JwtSvid fetchJwtSvid(String audience, String... extraAudiences) throws JwtSvidException {
         if (isClosed()) {
             throw new IllegalStateException("JWT SVID source is closed");
         }
-        return workloadApiClient.fetchJwtSvid(audience, extraAudiences);
+
+        if (picker == null) {
+            return workloadApiClient.fetchJwtSvid(audience, extraAudiences);
+        }
+        return pickJwtSvid(workloadApiClient.fetchJwtSvids(audience, extraAudiences));
     }
 
     /**
      * Fetches a new JWT SVID from the Workload API for the given subject SPIFFE ID and audiences.
+     * <p>
+     * If the source has an SVID picker, it chooses the JWT SVID from all the JWT SVIDs returned by the Workload API.
+     * Otherwise, the first one is returned.
      *
      * @return a {@link JwtSvid}
+     * @throws JwtSvidException      if there is an error fetching the JWT SVID, or if the SVID picker returns null
+     *                               or throws
      * @throws IllegalStateException if the source is closed
      */
     @Override
@@ -134,7 +163,10 @@ public class DefaultJwtSource implements JwtSource {
             throw new IllegalStateException("JWT SVID source is closed");
         }
 
-        return workloadApiClient.fetchJwtSvid(subject, audience, extraAudiences);
+        if (picker == null) {
+            return workloadApiClient.fetchJwtSvid(subject, audience, extraAudiences);
+        }
+        return pickJwtSvid(workloadApiClient.fetchJwtSvids(subject, audience, extraAudiences));
     }
 
     @Override
@@ -239,6 +271,21 @@ public class DefaultJwtSource implements JwtSource {
         synchronized (this) {
             this.bundles = update;
         }
+    }
+
+    // The picker gets an unmodifiable view, as in CachedJwtSource, so that it behaves the same with both sources.
+    // An exception from the picker is wrapped in a JwtSvidException, the only exception that fetchJwtSvid declares.
+    private JwtSvid pickJwtSvid(final List<JwtSvid> svids) throws JwtSvidException {
+        final JwtSvid svid;
+        try {
+            svid = picker.apply(Collections.unmodifiableList(svids));
+        } catch (RuntimeException e) {
+            throw new JwtSvidException("Error selecting a JWT SVID from the JWT SVIDs returned by the Workload API", e);
+        }
+        if (svid == null) {
+            throw new JwtSvidException("No JWT SVID was selected from the JWT SVIDs returned by the Workload API");
+        }
+        return svid;
     }
 
     private boolean isClosed() {

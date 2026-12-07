@@ -129,6 +129,31 @@ options:
 It caches the JWT-SVIDs per subject SPIFFE ID and set of audiences, and fetches new ones from the Workload API once
 the cached JWT-SVIDs have passed half of their lifetime.
 
+### Choose the JWT-SVID
+
+The Workload API returns a JWT-SVID for each SPIFFE ID that the workload is entitled to, and `fetchJwtSvid` returns
+the first one. To choose another one, for example by its hint, configure an `svidPicker` in the `JwtSourceOptions`.
+It is called with all the JWT-SVIDs returned for the requested audiences, and subject if one is given, and
+`fetchJwtSvid` returns the JWT-SVID that it picks:
+
+```
+    JwtSourceOptions jwtSourceOptions = JwtSourceOptions
+            .builder()
+            .svidPicker(svids -> svids.stream()
+                    .filter(svid -> "external".equals(svid.getHint()))
+                    .findFirst()
+                    .orElse(null))
+            .build();
+
+    JwtSource jwtSource = DefaultJwtSource.newSource(jwtSourceOptions);
+    JwtSvid svid = jwtSource.fetchJwtSvid("audience1");
+```
+
+If the picker returns `null` or throws a `RuntimeException`, `fetchJwtSvid` throws a `JwtSvidException`, with the
+exception thrown by the picker as its cause. The list passed to the picker cannot be modified, and `fetchJwtSvids`
+still returns all the JWT-SVIDs. `CachedJwtSource` takes the same option and applies the picker to the cached
+JWT-SVIDs.
+
 ### Configure a timeout for JwtSource initialization 
 
 `DefaultJwtSource.newSource()` and `CachedJwtSource.newSource()` wait for the initial JWT bundles. A zero

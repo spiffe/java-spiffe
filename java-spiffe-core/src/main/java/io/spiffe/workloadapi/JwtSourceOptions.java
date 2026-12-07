@@ -1,7 +1,11 @@
 package io.spiffe.workloadapi;
 
+import io.spiffe.svid.jwtsvid.JwtSvid;
+
 import java.time.Duration;
+import java.util.List;
 import java.util.Objects;
+import java.util.function.Function;
 
 /**
  * Options to configure a {@link JwtSource}.
@@ -13,19 +17,35 @@ import java.util.Objects;
  * <p>
  * <code>workloadApiClient</code> A custom instance of a {@link WorkloadApiClient}, if it is not set,
  * a new client will be created.
+ * <p>
+ * <code>svidPicker</code> Function to choose the JWT-SVID that the <code>fetchJwtSvid</code> methods return, from the
+ * JWT-SVIDs that the Workload API returns for the requested audiences and, if one is given, subject. It is called with
+ * an unmodifiable list of these JWT-SVIDs, in the order returned by the Workload API. If the picker returns null or
+ * throws a {@link RuntimeException}, <code>fetchJwtSvid</code> throws a {@link io.spiffe.exception.JwtSvidException},
+ * with the exception thrown by the picker as its cause. If the picker is not set, the first JWT-SVID is returned.
+ * The <code>fetchJwtSvids</code> methods always return all the JWT-SVIDs.
  */
 public class JwtSourceOptions {
 
     private String spiffeSocketPath;
     private Duration initTimeout;
     private WorkloadApiClient workloadApiClient;
+    private Function<List<JwtSvid>, JwtSvid> svidPicker;
 
     public JwtSourceOptions(String spiffeSocketPath,
                             WorkloadApiClient workloadApiClient,
                             Duration initTimeout) {
+        this(spiffeSocketPath, workloadApiClient, initTimeout, null);
+    }
+
+    public JwtSourceOptions(String spiffeSocketPath,
+                            WorkloadApiClient workloadApiClient,
+                            Duration initTimeout,
+                            Function<List<JwtSvid>, JwtSvid> svidPicker) {
         this.spiffeSocketPath = spiffeSocketPath;
         this.workloadApiClient = workloadApiClient;
         this.initTimeout = initTimeout;
+        this.svidPicker = svidPicker;
     }
 
     public String getSpiffeSocketPath() {
@@ -40,6 +60,10 @@ public class JwtSourceOptions {
         return workloadApiClient;
     }
 
+    public Function<List<JwtSvid>, JwtSvid> getSvidPicker() {
+        return svidPicker;
+    }
+
     public void setSpiffeSocketPath(String spiffeSocketPath) {
         this.spiffeSocketPath = spiffeSocketPath;
     }
@@ -52,6 +76,10 @@ public class JwtSourceOptions {
         this.workloadApiClient = workloadApiClient;
     }
 
+    public void setSvidPicker(Function<List<JwtSvid>, JwtSvid> svidPicker) {
+        this.svidPicker = svidPicker;
+    }
+
     public static Builder builder() {
         return new Builder();
     }
@@ -60,6 +88,7 @@ public class JwtSourceOptions {
         private String spiffeSocketPath;
         private Duration initTimeout;
         private WorkloadApiClient workloadApiClient;
+        private Function<List<JwtSvid>, JwtSvid> svidPicker;
 
         public Builder spiffeSocketPath(String spiffeSocketPath) {
             this.spiffeSocketPath = spiffeSocketPath;
@@ -76,11 +105,17 @@ public class JwtSourceOptions {
             return this;
         }
 
+        public Builder svidPicker(Function<List<JwtSvid>, JwtSvid> svidPicker) {
+            this.svidPicker = svidPicker;
+            return this;
+        }
+
         public JwtSourceOptions build() {
             return new JwtSourceOptions(
                     spiffeSocketPath,
                     workloadApiClient,
-                    initTimeout
+                    initTimeout,
+                    svidPicker
             );
         }
     }
@@ -92,12 +127,13 @@ public class JwtSourceOptions {
         JwtSourceOptions that = (JwtSourceOptions) o;
         return Objects.equals(spiffeSocketPath, that.spiffeSocketPath) &&
                 Objects.equals(initTimeout, that.initTimeout) &&
-                Objects.equals(workloadApiClient, that.workloadApiClient);
+                Objects.equals(workloadApiClient, that.workloadApiClient) &&
+                Objects.equals(svidPicker, that.svidPicker);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(spiffeSocketPath, initTimeout, workloadApiClient);
+        return Objects.hash(spiffeSocketPath, initTimeout, workloadApiClient, svidPicker);
     }
 
     @Override
@@ -106,6 +142,7 @@ public class JwtSourceOptions {
                 "spiffeSocketPath='" + spiffeSocketPath + '\'' +
                 ", initTimeout=" + initTimeout +
                 ", workloadApiClient=" + workloadApiClient +
+                ", svidPicker=" + svidPicker +
                 ')';
     }
 }

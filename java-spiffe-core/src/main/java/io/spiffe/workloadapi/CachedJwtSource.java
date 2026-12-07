@@ -19,6 +19,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -47,13 +48,15 @@ public class CachedJwtSource implements JwtSource {
     private volatile JwtBundleSet bundles;
 
     private final WorkloadApiClient workloadApiClient;
+    private final Function<List<JwtSvid>, JwtSvid> picker;
     private volatile boolean closed;
     private Clock clock;
 
     // private constructor
-    private CachedJwtSource(final WorkloadApiClient workloadApiClient) {
+    private CachedJwtSource(final WorkloadApiClient workloadApiClient, final Function<List<JwtSvid>, JwtSvid> svidPicker) {
         this.clock = Clock.systemDefaultZone();
         this.workloadApiClient = workloadApiClient;
+        this.picker = svidPicker;
     }
 
     /**
@@ -67,6 +70,8 @@ public class CachedJwtSource implements JwtSource {
      * with a nonzero {@code initTimeout}, or set the timeout system property.
      * <p>
      * It uses the default address socket endpoint from the environment variable to get the Workload API address.
+     * <p>
+     * The <code>fetchJwtSvid</code> methods return the first JWT SVID that comes in the Workload API response.
      *
      * @return an instance of {@link DefaultJwtSource}, with the JWT bundles initialized
      * @throws SocketEndpointAddressException if the address to the Workload API is not valid
@@ -93,6 +98,9 @@ public class CachedJwtSource implements JwtSource {
      * <p>
      * The {@link WorkloadApiClient} can be provided in the options, if it is not,
      * a new client is created.
+     * <p>
+     * If no SVID picker is provided in the options, the <code>fetchJwtSvid</code> methods return the first JWT SVID
+     * that comes in the Workload API response.
      *
      * @param options {@link JwtSourceOptions}
      * @return an instance of {@link CachedJwtSource}, with the JWT bundles initialized
@@ -112,7 +120,7 @@ public class CachedJwtSource implements JwtSource {
                 ? options.getWorkloadApiClient()
                 : createClient(options);
 
-        CachedJwtSource jwtSource = new CachedJwtSource(workloadApiClient);
+        CachedJwtSource jwtSource = new CachedJwtSource(workloadApiClient, options.getSvidPicker());
 
         try {
             jwtSource.init(initTimeout);
@@ -130,11 +138,16 @@ public class CachedJwtSource implements JwtSource {
     /**
      * Fetches a JWT SVID for the given audiences. The JWT SVID is cached and
      * returned from the cache if it still has at least half of its lifetime.
+     * <p>
+     * If the source has an SVID picker, it chooses the JWT SVID from all the cached JWT SVIDs for the audiences.
+     * Otherwise, the first one is returned.
      *
      * @param audience       the audience
      * @param extraAudiences a list of extra audiences as an array of String
      * @return a {@link JwtSvid}
-     * @throws JwtSvidException
+     * @throws JwtSvidException      if there is an error fetching the JWT SVID, or if the SVID picker returns null
+     *                               or throws
+     * @throws IllegalStateException if the source is closed
      */
     @Override
     public JwtSvid fetchJwtSvid(final String audience, final String... extraAudiences) throws JwtSvidException {
@@ -142,14 +155,19 @@ public class CachedJwtSource implements JwtSource {
             throw new IllegalStateException("JWT SVID source is closed");
         }
 
-        return getJwtSvids(audience, extraAudiences).get(0);
+        return pickJwtSvid(getJwtSvids(audience, extraAudiences));
     }
 
     /**
      * Fetches a JWT SVID for the given subject and audience. The JWT SVID is cached and
      * returned from cache if it has still at least half of its lifetime.
+     * <p>
+     * If the source has an SVID picker, it chooses the JWT SVID from all the cached JWT SVIDs for the subject and
+     * audiences. Otherwise, the first one is returned.
      *
      * @return a {@link JwtSvid}
+     * @throws JwtSvidException      if there is an error fetching the JWT SVID, or if the SVID picker returns null
+     *                               or throws
      * @throws IllegalStateException if the source is closed
      */
     @Override
@@ -159,7 +177,7 @@ public class CachedJwtSource implements JwtSource {
             throw new IllegalStateException("JWT SVID source is closed");
         }
 
-        return getJwtSvids(subject, audience, extraAudiences).get(0);
+        return pickJwtSvid(getJwtSvids(subject, audience, extraAudiences));
     }
 
     /**
@@ -269,6 +287,25 @@ public class CachedJwtSource implements JwtSource {
 
     private List<JwtSvid> getJwtSvids(String audience, String... extraAudiences) throws JwtSvidException {
         return getJwtSvids(null, audience, extraAudiences);
+    }
+
+    // The picker gets an unmodifiable view, so that it cannot change the cached list of JWT SVIDs.
+    // An exception from the picker is wrapped in a JwtSvidException, the only exception that fetchJwtSvid declares.
+    private JwtSvid pickJwtSvid(final List<JwtSvid> svids) throws JwtSvidException {
+        if (picker == null) {
+            return svids.get(0);
+        }
+
+        final JwtSvid svid;
+        try {
+            svid = picker.apply(Collections.unmodifiableList(svids));
+        } catch (RuntimeException e) {
+            throw new JwtSvidException("Error selecting a JWT SVID from the JWT SVIDs returned by the Workload API", e);
+        }
+        if (svid == null) {
+            throw new JwtSvidException("No JWT SVID was selected from the JWT SVIDs returned by the Workload API");
+        }
+        return svid;
     }
 
     private static Set<String> getAudienceSet(String audience, String[] extraAudiences) {

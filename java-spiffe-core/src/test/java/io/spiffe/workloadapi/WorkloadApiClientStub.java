@@ -87,7 +87,7 @@ public class WorkloadApiClientStub implements WorkloadApiClient {
         fetchJwtSvidCallCount++;
         List<JwtSvid> svids = new ArrayList<>();
         svids.add(generateJwtSvid(subject, audience, extraAudience));
-        svids.add(generateJwtSvid(extraSubject, audience, extraAudience));
+        svids.add(generateJwtSvid(extraSubject, "internal", audience, extraAudience));
         return svids;
     }
 
@@ -140,6 +140,10 @@ public class WorkloadApiClientStub implements WorkloadApiClient {
     }
 
     private JwtSvid generateJwtSvid(SpiffeId subject, String audience, String[] extraAudience) throws JwtSvidException {
+        return generateJwtSvid(subject, "external", audience, extraAudience);
+    }
+
+    private JwtSvid generateJwtSvid(SpiffeId subject, String hint, String audience, String[] extraAudience) throws JwtSvidException {
         Set<String> audParam = new HashSet<>();
         audParam.add(audience);
         Collections.addAll(audParam, extraAudience);
@@ -155,7 +159,7 @@ public class WorkloadApiClientStub implements WorkloadApiClient {
 
         String token = TestUtils.generateToken(claims, keyPair, "authority1");
 
-        return JwtSvid.parseInsecure(token, audParam, "external");
+        return JwtSvid.parseInsecure(token, audParam, hint);
     }
 
 
