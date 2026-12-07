@@ -25,10 +25,10 @@ final class StreamObservers {
 
     private static final String STREAM_IS_COMPLETED = "Workload API stream is completed";
     // PermissionDenied is retryable, but must be reported after an update has been delivered.
-    // Caller/client cancellation and terminal API errors fail the watch closed.
+    // Terminal API errors fail the watch closed. Cancelled is handled in isErrorNotRetryable: it ends the
+    // watch only when the client cancelled the call itself.
     private static final Set<Status.Code> NON_RETRYABLE_CODES = EnumSet.of(
             Status.Code.INVALID_ARGUMENT,
-            Status.Code.CANCELLED,
             Status.Code.UNAUTHENTICATED,
             Status.Code.UNIMPLEMENTED,
             Status.Code.FAILED_PRECONDITION);
@@ -68,7 +68,7 @@ final class StreamObservers {
             }
 
             private void handleWatchX509ContextError(final Throwable t) {
-                if (isErrorNotRetryable(t)) {
+                if (isErrorNotRetryable(t, cancellableContext)) {
                     watcher.onError(new X509ContextException("Cancelling X.509 Context watch", t));
                 } else {
                     if (updateDelivered && !permissionDeniedReported
@@ -134,7 +134,7 @@ final class StreamObservers {
             }
 
             private void handleWatchX509BundlesError(final Throwable t) {
-                if (isErrorNotRetryable(t)) {
+                if (isErrorNotRetryable(t, cancellableContext)) {
                     watcher.onError(new X509BundleException("Cancelling X.509 bundles watch", t));
                 } else {
                     if (updateDelivered && !permissionDeniedReported
@@ -199,7 +199,7 @@ final class StreamObservers {
             }
 
             private void handleWatchJwtBundleError(final Throwable t) {
-                if (isErrorNotRetryable(t)) {
+                if (isErrorNotRetryable(t, cancellableContext)) {
                     watcher.onError(new JwtBundleException("Cancelling JWT Bundles watch", t));
                 } else {
                     if (updateDelivered && !permissionDeniedReported
@@ -241,8 +241,14 @@ final class StreamObservers {
         return new EOFException("Workload API stream was completed by the server");
     }
 
-    private static boolean isErrorNotRetryable(Throwable t) {
-        return NON_RETRYABLE_CODES.contains(Status.fromThrowable(t).getCode());
+    // A Cancelled status also arrives when the server resets the stream (for example an agent or proxy shutting
+    // down); only a cancellation of the client's own context, such as closing the client, ends the watch.
+    private static boolean isErrorNotRetryable(Throwable t, Context.CancellableContext cancellableContext) {
+        Status.Code code = Status.fromThrowable(t).getCode();
+        if (code == Status.Code.CANCELLED) {
+            return cancellableContext.isCancelled();
+        }
+        return NON_RETRYABLE_CODES.contains(code);
     }
 
     private static Workload.X509SVIDRequest newX509SvidRequest() {
