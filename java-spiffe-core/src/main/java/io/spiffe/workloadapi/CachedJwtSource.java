@@ -146,6 +146,7 @@ public class CachedJwtSource implements JwtSource {
      * @param extraAudiences a list of extra audiences as an array of String
      * @return a {@link JwtSvid}
      * @throws JwtSvidException      if there is an error fetching the JWT SVID, or if the SVID picker returns null
+     *                               or throws
      * @throws IllegalStateException if the source is closed
      */
     @Override
@@ -166,6 +167,7 @@ public class CachedJwtSource implements JwtSource {
      *
      * @return a {@link JwtSvid}
      * @throws JwtSvidException      if there is an error fetching the JWT SVID, or if the SVID picker returns null
+     *                               or throws
      * @throws IllegalStateException if the source is closed
      */
     @Override
@@ -288,12 +290,18 @@ public class CachedJwtSource implements JwtSource {
     }
 
     // The picker gets an unmodifiable view, so that it cannot change the cached list of JWT SVIDs.
+    // An exception from the picker is wrapped in a JwtSvidException, the only exception that fetchJwtSvid declares.
     private JwtSvid pickJwtSvid(final List<JwtSvid> svids) throws JwtSvidException {
         if (picker == null) {
             return svids.get(0);
         }
 
-        JwtSvid svid = picker.apply(Collections.unmodifiableList(svids));
+        final JwtSvid svid;
+        try {
+            svid = picker.apply(Collections.unmodifiableList(svids));
+        } catch (RuntimeException e) {
+            throw new JwtSvidException("Error selecting a JWT SVID from the JWT SVIDs returned by the Workload API", e);
+        }
         if (svid == null) {
             throw new JwtSvidException("No JWT SVID was selected from the JWT SVIDs returned by the Workload API");
         }

@@ -130,6 +130,7 @@ public class DefaultJwtSource implements JwtSource {
      *
      * @return a {@link JwtSvid}
      * @throws JwtSvidException      if there is an error fetching the JWT SVID, or if the SVID picker returns null
+     *                               or throws
      * @throws IllegalStateException if the source is closed
      */
     @Override
@@ -152,6 +153,7 @@ public class DefaultJwtSource implements JwtSource {
      *
      * @return a {@link JwtSvid}
      * @throws JwtSvidException      if there is an error fetching the JWT SVID, or if the SVID picker returns null
+     *                               or throws
      * @throws IllegalStateException if the source is closed
      */
     @Override
@@ -272,8 +274,14 @@ public class DefaultJwtSource implements JwtSource {
     }
 
     // The picker gets an unmodifiable view, as in CachedJwtSource, so that it behaves the same with both sources.
+    // An exception from the picker is wrapped in a JwtSvidException, the only exception that fetchJwtSvid declares.
     private JwtSvid pickJwtSvid(final List<JwtSvid> svids) throws JwtSvidException {
-        JwtSvid svid = picker.apply(Collections.unmodifiableList(svids));
+        final JwtSvid svid;
+        try {
+            svid = picker.apply(Collections.unmodifiableList(svids));
+        } catch (RuntimeException e) {
+            throw new JwtSvidException("Error selecting a JWT SVID from the JWT SVIDs returned by the Workload API", e);
+        }
         if (svid == null) {
             throw new JwtSvidException("No JWT SVID was selected from the JWT SVIDs returned by the Workload API");
         }

@@ -149,9 +149,10 @@ It is called with all the JWT-SVIDs returned for the requested audiences, and su
     JwtSvid svid = jwtSource.fetchJwtSvid("audience1");
 ```
 
-If the picker returns `null`, `fetchJwtSvid` throws a `JwtSvidException`. The list passed to the picker cannot be
-modified, and `fetchJwtSvids` still returns all the JWT-SVIDs. `CachedJwtSource` takes the same option and applies the
-picker to the cached JWT-SVIDs.
+If the picker returns `null` or throws a `RuntimeException`, `fetchJwtSvid` throws a `JwtSvidException`, with the
+exception thrown by the picker as its cause. The list passed to the picker cannot be modified, and `fetchJwtSvids`
+still returns all the JWT-SVIDs. `CachedJwtSource` takes the same option and applies the picker to the cached
+JWT-SVIDs.
 
 ### Configure a timeout for JwtSource initialization 
 

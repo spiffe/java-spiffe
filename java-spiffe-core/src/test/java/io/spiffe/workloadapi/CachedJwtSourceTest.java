@@ -592,11 +592,43 @@ class CachedJwtSourceTest {
         try (CachedJwtSource source = (CachedJwtSource) CachedJwtSource.newSource(options)) {
             source.setClock(clock);
 
-            assertThrows(UnsupportedOperationException.class, () -> source.fetchJwtSvid(TEST_AUDIENCE));
+            JwtSvidException e = assertThrows(JwtSvidException.class, () -> source.fetchJwtSvid(TEST_AUDIENCE));
+            assertEquals("Error selecting a JWT SVID from the JWT SVIDs returned by the Workload API", e.getMessage());
+            assertTrue(e.getCause() instanceof UnsupportedOperationException);
 
             List<JwtSvid> svids = source.fetchJwtSvids(TEST_AUDIENCE);
             assertEquals(2, svids.size());
             assertEquals(1, workloadApiClient.getFetchJwtSvidCallCount());
+        }
+    }
+
+    @Test
+    void testFetchJwtSvidWithSubject_svidPicker_pickedCachedJwtSvidExpired_refetches() throws Exception {
+        JwtSourceOptions options = JwtSourceOptions
+                .builder()
+                .workloadApiClient(workloadApiClient)
+                .svidPicker(svids -> svids.get(svids.size() - 1))
+                .build();
+
+        try (CachedJwtSource source = (CachedJwtSource) CachedJwtSource.newSource(options)) {
+            Set<String> audience = Collections.singleton(TEST_AUDIENCE);
+            KeyPair keyPair = TestUtils.generateECKeyPair(Curve.P_521);
+            Instant now = clock.instant();
+            // The picker selects the last cached JWT SVID, which has a shorter lifetime than the first one.
+            JwtSvid longLived = cachedJwtSvid(audience, now, now.plus(Duration.ofHours(1)), keyPair);
+            JwtSvid shortLived = cachedJwtSvid(audience, now, now.plus(JWT_TTL), keyPair);
+            source.putCachedJwtSvidsForTest(TEST_SUBJECT, audience, Arrays.asList(longLived, shortLived));
+
+            // The picked JWT SVID has expired, while the first one is still within the first half of its lifetime.
+            Clock later = Clock.offset(clock, JWT_TTL.plus(Duration.ofSeconds(1)));
+            source.setClock(later);
+            workloadApiClient.setClock(later);
+
+            JwtSvid svid = source.fetchJwtSvid(TEST_SUBJECT, TEST_AUDIENCE);
+
+            assertEquals(1, workloadApiClient.getFetchJwtSvidCallCount());
+            assertNotSame(shortLived, svid);
+            assertTrue(svid.getExpiry().toInstant().isAfter(later.instant()));
         }
     }
 

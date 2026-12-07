@@ -20,9 +20,10 @@ import java.util.function.Function;
  * <p>
  * <code>svidPicker</code> Function to choose the JWT-SVID that the <code>fetchJwtSvid</code> methods return, from the
  * JWT-SVIDs that the Workload API returns for the requested audiences and, if one is given, subject. It is called with
- * an unmodifiable list of these JWT-SVIDs, in the order returned by the Workload API. If the picker returns null,
- * <code>fetchJwtSvid</code> throws a {@link io.spiffe.exception.JwtSvidException}. If it is not set, the first
- * JWT-SVID is returned. The <code>fetchJwtSvids</code> methods always return all the JWT-SVIDs.
+ * an unmodifiable list of these JWT-SVIDs, in the order returned by the Workload API. If the picker returns null or
+ * throws a {@link RuntimeException}, <code>fetchJwtSvid</code> throws a {@link io.spiffe.exception.JwtSvidException},
+ * with the exception thrown by the picker as its cause. If the picker is not set, the first JWT-SVID is returned.
+ * The <code>fetchJwtSvids</code> methods always return all the JWT-SVIDs.
  */
 public class JwtSourceOptions {
 

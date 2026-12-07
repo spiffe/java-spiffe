@@ -280,7 +280,9 @@ class DefaultJwtSourceTest {
                 .build();
 
         try (JwtSource source = DefaultJwtSource.newSource(options)) {
-            assertThrows(UnsupportedOperationException.class, () -> source.fetchJwtSvid("aud1"));
+            JwtSvidException e = assertThrows(JwtSvidException.class, () -> source.fetchJwtSvid("aud1"));
+            assertEquals("Error selecting a JWT SVID from the JWT SVIDs returned by the Workload API", e.getMessage());
+            assertTrue(e.getCause() instanceof UnsupportedOperationException);
         }
     }
 
