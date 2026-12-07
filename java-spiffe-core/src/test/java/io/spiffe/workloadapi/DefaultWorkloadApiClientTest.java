@@ -57,11 +57,13 @@ class DefaultWorkloadApiClientTest {
 
     @Rule
     public final GrpcCleanupRule grpcCleanup = new GrpcCleanupRule();
+    private FakeWorkloadApi fakeWorkloadApi;
     private DefaultWorkloadApiClient workloadApiClient;
 
     @BeforeEach
     void setUp() throws IOException {
-        workloadApiClient = WorkloadApiClientTestUtil.create(new FakeWorkloadApi(), grpcCleanup);
+        fakeWorkloadApi = new FakeWorkloadApi();
+        workloadApiClient = WorkloadApiClientTestUtil.create(fakeWorkloadApi, grpcCleanup);
     }
 
     @AfterEach
@@ -412,6 +414,27 @@ class DefaultWorkloadApiClientTest {
         } catch (JwtSvidException e) {
             fail(e);
         }
+    }
+
+    @Test
+    void testFetchJwtSvid_notBeforeWithinClockSkewLeeway() throws JwtSvidException {
+        // JWT-SVIDs are signed by the SPIRE server, whose clock can be a little ahead of the workload's clock
+        fakeWorkloadApi.jwtSvidNotBefore = new Date(System.currentTimeMillis() + 5000);
+
+        JwtSvid jwtSvid = workloadApiClient.fetchJwtSvid("aud1");
+
+        assertEquals(SpiffeId.parse("spiffe://example.org/workload-server"), jwtSvid.getSpiffeId());
+    }
+
+    @Test
+    void testFetchJwtSvid_notYetValid_throwsJwtSvidException() {
+        fakeWorkloadApi.jwtSvidNotBefore = new Date(System.currentTimeMillis() + 120000);
+
+        JwtSvidException exception = assertThrows(JwtSvidException.class,
+                () -> workloadApiClient.fetchJwtSvid("aud1"));
+
+        assertEquals("Error fetching JWT SVID", exception.getMessage());
+        assertEquals("Token is not yet valid", exception.getCause().getMessage());
     }
 
     @Test

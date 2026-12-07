@@ -147,6 +147,12 @@ class JwtSvidParseInsecureTest {
         Set<String> audience = Collections.singleton("audience");
 
         JWTClaimsSet claims = TestUtils.buildJWTClaimSet(audience, spiffeId.toString(), expiration);
+        // 'nbf' is a NumericDate in seconds: the current second has been reached when the test runs
+        Date notBefore = new Date((System.currentTimeMillis() / 1000) * 1000);
+        JWTClaimsSet claimsWithNotBefore = new JWTClaimsSet.Builder(claims).notBeforeTime(notBefore).build();
+        // a few seconds ahead, as when the clock checking the token is a little behind the clock that set 'nbf'
+        Date notBeforeWithinLeeway = new Date(System.currentTimeMillis() + (5 * 1000));
+        JWTClaimsSet claimsWithNotBeforeWithinLeeway = new JWTClaimsSet.Builder(claims).notBeforeTime(notBeforeWithinLeeway).build();
 
         return Stream.of(
                 Arguments.of(TestCase.builder()
@@ -196,6 +202,36 @@ class JwtSvidParseInsecureTest {
                                 TestUtils.generateToken(claims, key1, "authority1", ""),
                                 ""
                         ))
+                        .build()),
+                Arguments.of(TestCase.builder()
+                        .name("not before time reached")
+                        .expectedAudience(audience)
+                        .generateToken(() -> TestUtils.generateToken(claimsWithNotBefore, key1, "authority1"))
+                        .expectedException(null)
+                        .expectedJwtSvid(newJwtSvidInstance(
+                                trustDomain.newSpiffeId("host"),
+                                audience,
+                                issuedAt,
+                                expiration,
+                                claimsWithNotBefore.getClaims(),
+                                TestUtils.generateToken(claimsWithNotBefore, key1, "authority1"),
+                                null
+                        ))
+                        .build()),
+                Arguments.of(TestCase.builder()
+                        .name("not before time within clock skew leeway")
+                        .expectedAudience(audience)
+                        .generateToken(() -> TestUtils.generateToken(claimsWithNotBeforeWithinLeeway, key1, "authority1"))
+                        .expectedException(null)
+                        .expectedJwtSvid(newJwtSvidInstance(
+                                trustDomain.newSpiffeId("host"),
+                                audience,
+                                issuedAt,
+                                expiration,
+                                claimsWithNotBeforeWithinLeeway.getClaims(),
+                                TestUtils.generateToken(claimsWithNotBeforeWithinLeeway, key1, "authority1"),
+                                null
+                        ))
                         .build()));
     }
 
@@ -238,6 +274,14 @@ class JwtSvidParseInsecureTest {
                         .expectedAudience(audience)
                         .generateToken(() -> TestUtils.generateToken(TestUtils.buildJWTClaimSet(audience, spiffeId.toString(), new Date()), key1, "authority1"))
                         .expectedException(new JwtSvidException("Token has expired"))
+                        .build()),
+                Arguments.of(TestCase.builder()
+                        .name("token not yet valid")
+                        .expectedAudience(audience)
+                        .generateToken(() -> TestUtils.generateToken(new JWTClaimsSet.Builder(claims)
+                                .notBeforeTime(new Date(System.currentTimeMillis() + (120 * 1000)))
+                                .build(), key1, "authority1"))
+                        .expectedException(new JwtSvidException("Token is not yet valid"))
                         .build()),
                 Arguments.of(TestCase.builder()
                         .name("unexpected audience")

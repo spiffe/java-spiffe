@@ -102,6 +102,7 @@ public class TestUtils {
         return new JWTClaimsSet.Builder()
                 .subject((String) claims.get("sub"))
                 .issueTime((Date) claims.get("iat"))
+                .notBeforeTime((Date) claims.get("nbf"))
                 .expirationTime((Date) claims.get("exp"))
                 .audience((List<String>) claims.get("aud"))
                 .build();
