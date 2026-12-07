@@ -39,6 +39,9 @@ class FakeWorkloadApi extends SpiffeWorkloadAPIImplBase {
     final String federatedBundle = "testdata/workloadapi/federated-bundle.pem";
     final String jwtBundle = "testdata/workloadapi/bundle.json";
 
+    // The 'nbf' (not before) claim of the JWT-SVIDs returned by fetchJWTSVID. They have no 'nbf' claim when null.
+    Date jwtSvidNotBefore;
+
     // The methods of this fake complete each stream after one response. A
     // running Workload API server keeps its watch streams open, and a client
     // reconnects when one is completed. Tests that need a watch to stay on
@@ -157,16 +160,19 @@ class FakeWorkloadApi extends SpiffeWorkloadAPIImplBase {
         claims.put("sub", spiffeId);
         claims.put("aud", getAudienceList(request.getAudienceList()));
         claims.put("exp", expiration);
+        claims.put("nbf", jwtSvidNotBefore);
 
         Map<String, Object> extraClaims = new HashMap<>();
         extraClaims.put("sub", extraSpiffeId);
         extraClaims.put("aud", getAudienceList(request.getAudienceList()));
         extraClaims.put("exp", expiration);
+        extraClaims.put("nbf", jwtSvidNotBefore);
 
         Map<String, Object> otherClaims = new HashMap<>();
         otherClaims.put("sub", otherSpiffeId);
         otherClaims.put("aud", getAudienceList(request.getAudienceList()));
         otherClaims.put("exp", expiration);
+        otherClaims.put("nbf", jwtSvidNotBefore);
 
         KeyPair keyPair = TestUtils.generateECKeyPair(Curve.P_521);
 
