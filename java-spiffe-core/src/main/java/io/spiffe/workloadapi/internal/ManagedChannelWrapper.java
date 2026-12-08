@@ -7,6 +7,8 @@ import java.io.Closeable;
 /**
  * Wraps a {@link ManagedChannel} along with a hook that releases the transport resources behind it,
  * such as the Netty event loop group, so that closing the channel doesn't leave threads behind.
+ * <p>
+ * Part of the {@link GrpcChannelProvider} extension point, so custom providers can return it.
  */
 public class ManagedChannelWrapper implements Closeable {
 
