@@ -16,7 +16,9 @@ import java.util.function.Function;
  * from the System property `spiffe.newJwtSource.timeout'. If this is also not defined, no default timeout is applied.
  * <p>
  * <code>workloadApiClient</code> A custom instance of a {@link WorkloadApiClient}, if it is not set,
- * a new client will be created.
+ * a new client will be created. A client set here stays owned by the caller: the source does not close it, so it
+ * can be shared with other sources and reused after the source is closed. A client the source creates itself is
+ * closed with the source.
  * <p>
  * <code>svidPicker</code> Function to choose the JWT-SVID that the <code>fetchJwtSvid</code> methods return, from the
  * JWT-SVIDs that the Workload API returns for the requested audiences and, if one is given, subject. It is called with

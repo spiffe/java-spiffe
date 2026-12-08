@@ -101,7 +101,7 @@ class CachedJwtSourceTest {
             fail("expected exception");
         } catch (IllegalStateException e) {
             assertEquals("JWT bundle source is closed", e.getMessage());
-            assertTrue(workloadApiClient.closed);
+            assertFalse(workloadApiClient.closed);
         } catch (BundleNotFoundException e) {
             fail("not expected exception", e);
         }
@@ -364,7 +364,7 @@ class CachedJwtSourceTest {
             fail("expected exception");
         } catch (IllegalStateException e) {
             assertEquals("JWT SVID source is closed", e.getMessage());
-            assertTrue(workloadApiClient.closed);
+            assertFalse(workloadApiClient.closed);
         } catch (JwtSvidException e) {
             fail(e);
         }
@@ -378,7 +378,7 @@ class CachedJwtSourceTest {
             fail("expected exception");
         } catch (IllegalStateException e) {
             assertEquals("JWT SVID source is closed", e.getMessage());
-            assertTrue(workloadApiClient.closed);
+            assertFalse(workloadApiClient.closed);
         } catch (JwtSvidException e) {
             fail(e);
         }
@@ -487,7 +487,7 @@ class CachedJwtSourceTest {
             fail("expected exception");
         } catch (IllegalStateException e) {
             assertEquals("JWT SVID source is closed", e.getMessage());
-            assertTrue(workloadApiClient.closed);
+            assertFalse(workloadApiClient.closed);
         } catch (JwtSvidException e) {
             fail(e);
         }
@@ -501,7 +501,7 @@ class CachedJwtSourceTest {
             fail("expected exception");
         } catch (IllegalStateException e) {
             assertEquals("JWT SVID source is closed", e.getMessage());
-            assertTrue(workloadApiClient.closed);
+            assertFalse(workloadApiClient.closed);
         } catch (JwtSvidException e) {
             fail(e);
         }
@@ -747,7 +747,7 @@ class CachedJwtSourceTest {
             assertEquals("Error creating JWT source", e.getMessage());
             assertTrue(e.getCause() instanceof InterruptedException);
             assertTrue(Thread.currentThread().isInterrupted());
-            assertTrue(silentClient.closed);
+            assertFalse(silentClient.closed);
         } finally {
             Thread.interrupted();
         }
