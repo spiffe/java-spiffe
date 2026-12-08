@@ -61,13 +61,17 @@ public final class DefaultX509Source implements X509Source {
 
     private final Function<List<X509Svid>, X509Svid> picker;
     private final WorkloadApiClient workloadApiClient;
+    // true when this source created the client and is therefore responsible for closing it
+    private final boolean ownsClient;
 
     private volatile boolean closed;
 
     // private constructor
-    private DefaultX509Source(final Function<List<X509Svid>, X509Svid> svidPicker, final WorkloadApiClient workloadApiClient) {
+    private DefaultX509Source(final Function<List<X509Svid>, X509Svid> svidPicker, final WorkloadApiClient workloadApiClient,
+                              final boolean ownsClient) {
         this.picker = svidPicker;
         this.workloadApiClient = workloadApiClient;
+        this.ownsClient = ownsClient;
     }
 
     /**
@@ -127,11 +131,12 @@ public final class DefaultX509Source implements X509Source {
         // The defaults are kept in local variables: storing them in the options would make a later
         // newSource call with the same options reuse a client that the failed or closed source has closed.
         final Duration initTimeout = options.initTimeout != null ? options.initTimeout : DEFAULT_TIMEOUT;
-        final WorkloadApiClient workloadApiClient = options.workloadApiClient != null
-                ? options.workloadApiClient
-                : createClient(options);
+        final boolean ownsClient = options.workloadApiClient == null;
+        final WorkloadApiClient workloadApiClient = ownsClient
+                ? createClient(options)
+                : options.workloadApiClient;
 
-        DefaultX509Source x509Source = new DefaultX509Source(options.svidPicker, workloadApiClient);
+        DefaultX509Source x509Source = new DefaultX509Source(options.svidPicker, workloadApiClient, ownsClient);
 
         try {
             x509Source.init(initTimeout);
@@ -184,19 +189,25 @@ public final class DefaultX509Source implements X509Source {
     }
 
     /**
-     * Closes this source, dropping the connection to the Workload API.
-     * Other source methods will return an error after close has been called.
+     * Closes this source. Other source methods throw an {@link IllegalStateException} after close has been
+     * called.
      * <p>
+     * The Workload API client is closed, dropping the connection to the Workload API, only if this source
+     * created it, that is if no client was set in the options it was created with. A client supplied by the
+     * caller is left open, along with the watch this source registered on it, and remains the caller's to
+     * close.
      */
     @Override
     public void close() {
         if (!closed) {
             synchronized (this) {
                 if (!closed) {
-                    try {
-                        workloadApiClient.close();
-                    } catch (IOException e) {
-                        throw new RuntimeException(e);
+                    if (ownsClient) {
+                        try {
+                            workloadApiClient.close();
+                        } catch (IOException e) {
+                            throw new RuntimeException(e);
+                        }
                     }
                     closed = true;
                 }
@@ -297,7 +308,9 @@ public final class DefaultX509Source implements X509Source {
      * if it is the first update.
      * <p>
      * <code>workloadApiClient</code> A custom instance of a {@link WorkloadApiClient}, if it is not set, a new client
-     * will be created.
+     * will be created. A client set here stays owned by the caller: the source does not close it, so it can be
+     * shared with other sources and reused after the source is closed. A client the source creates itself is
+     * closed with the source.
      */
     public static class X509SourceOptions {
 

@@ -49,14 +49,18 @@ public class CachedJwtSource implements JwtSource {
 
     private final WorkloadApiClient workloadApiClient;
     private final Function<List<JwtSvid>, JwtSvid> picker;
+    // true when this source created the client and is therefore responsible for closing it
+    private final boolean ownsClient;
     private volatile boolean closed;
     private Clock clock;
 
     // private constructor
-    private CachedJwtSource(final WorkloadApiClient workloadApiClient, final Function<List<JwtSvid>, JwtSvid> svidPicker) {
+    private CachedJwtSource(final WorkloadApiClient workloadApiClient, final Function<List<JwtSvid>, JwtSvid> svidPicker,
+                            final boolean ownsClient) {
         this.clock = Clock.systemDefaultZone();
         this.workloadApiClient = workloadApiClient;
         this.picker = svidPicker;
+        this.ownsClient = ownsClient;
     }
 
     /**
@@ -116,11 +120,12 @@ public class CachedJwtSource implements JwtSource {
         // The defaults are kept in local variables: storing them in the options would make a later
         // newSource call with the same options reuse a client that the failed or closed source has closed.
         final Duration initTimeout = options.getInitTimeout() != null ? options.getInitTimeout() : DEFAULT_TIMEOUT;
-        final WorkloadApiClient workloadApiClient = options.getWorkloadApiClient() != null
-                ? options.getWorkloadApiClient()
-                : createClient(options);
+        final boolean ownsClient = options.getWorkloadApiClient() == null;
+        final WorkloadApiClient workloadApiClient = ownsClient
+                ? createClient(options)
+                : options.getWorkloadApiClient();
 
-        CachedJwtSource jwtSource = new CachedJwtSource(workloadApiClient, options.getSvidPicker());
+        CachedJwtSource jwtSource = new CachedJwtSource(workloadApiClient, options.getSvidPicker(), ownsClient);
 
         try {
             jwtSource.init(initTimeout);
@@ -229,19 +234,25 @@ public class CachedJwtSource implements JwtSource {
     }
 
     /**
-     * Closes this source, dropping the connection to the Workload API.
-     * Other source methods will return an error after close has been called.
+     * Closes this source. Other source methods throw an {@link IllegalStateException} after close has been
+     * called.
      * <p>
+     * The Workload API client is closed, dropping the connection to the Workload API, only if this source
+     * created it, that is if no client was set in the options it was created with. A client supplied by the
+     * caller is left open, along with the watch this source registered on it, and remains the caller's to
+     * close.
      */
     @Override
     public void close() {
         if (!closed) {
             synchronized (this) {
                 if (!closed) {
-                    try {
-                        workloadApiClient.close();
-                    } catch (IOException e) {
-                        throw new RuntimeException(e);
+                    if (ownsClient) {
+                        try {
+                            workloadApiClient.close();
+                        } catch (IOException e) {
+                            throw new RuntimeException(e);
+                        }
                     }
                     closed = true;
                 }

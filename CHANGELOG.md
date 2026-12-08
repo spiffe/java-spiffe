@@ -8,6 +8,12 @@
 * Add `SpiffeId.fromPath()` to build a SPIFFE ID from a trust domain and a path, and `appendPath()`, `appendSegments()`, `replacePath()` and `replaceSegments()` to derive a SPIFFE ID with an extended or different path in the same trust domain
 * Add the `svidPicker` option to `JwtSourceOptions`, a function that chooses the JWT-SVID that `fetchJwtSvid` returns in `DefaultJwtSource` and `CachedJwtSource` from the JWT-SVIDs that the Workload API returns, for example by hint. Without it, the first JWT-SVID is returned, as before
 
+### Changed
+
+* `DefaultX509Source`, `DefaultJwtSource` and `CachedJwtSource` close only a `WorkloadApiClient` they created themselves. A client supplied through their options is no longer closed on `close()` or when `newSource` fails to initialize the source, so it can be shared between sources and reused after a failed initialization, as in go-spiffe. The watch a non-owning source registered stays on the caller's client until the caller closes it (#497)
+
+* **Workload API client ownership:** A `WorkloadApiClient` supplied through `X509SourceOptions` or `JwtSourceOptions` is no longer closed with the source, so a caller that relied on `close()` shutting it down must now close it itself. This supersedes the 0.9.0 note to use a fresh client when replacing a source: the same client can be reused, and shared between sources
+
 ### Fixed
 
 * Reconnect `watchX509Context`, `watchX509Bundles` and `watchJwtBundles` with backoff when the Workload API server completes the stream. A stream that ended without an error used to stop the watch without notifying the watcher, so a source kept serving its last SVID and bundles and never received another rotation. The watcher is notified with an `EOFException` cause when the retry limit is reached or the reconnection cannot be scheduled

@@ -34,6 +34,7 @@ import java.util.concurrent.TimeUnit;
 
 import static io.spiffe.utils.TestUtils.toUri;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -92,7 +93,7 @@ class DefaultJwtSourceTest {
             fail("expected exception");
         } catch (IllegalStateException e) {
             assertEquals("JWT bundle source is closed", e.getMessage());
-            assertTrue(workloadApiClient.closed);
+            assertFalse(workloadApiClient.closed);
         } catch (BundleNotFoundException e) {
             fail("not expected exception", e);
         }
@@ -166,7 +167,7 @@ class DefaultJwtSourceTest {
             fail("expected exception");
         } catch (IllegalStateException e) {
             assertEquals("JWT SVID source is closed", e.getMessage());
-            assertTrue(workloadApiClient.closed);
+            assertFalse(workloadApiClient.closed);
         } catch (JwtSvidException e) {
             fail(e);
         }
@@ -180,7 +181,7 @@ class DefaultJwtSourceTest {
             fail("expected exception");
         } catch (IllegalStateException e) {
             assertEquals("JWT SVID source is closed", e.getMessage());
-            assertTrue(workloadApiClient.closed);
+            assertFalse(workloadApiClient.closed);
         } catch (JwtSvidException e) {
             fail(e);
         }
@@ -311,7 +312,7 @@ class DefaultJwtSourceTest {
             fail("expected exception");
         } catch (IllegalStateException e) {
             assertEquals("JWT SVID source is closed", e.getMessage());
-            assertTrue(workloadApiClient.closed);
+            assertFalse(workloadApiClient.closed);
         } catch (JwtSvidException e) {
             fail(e);
         }
@@ -325,7 +326,7 @@ class DefaultJwtSourceTest {
             fail("expected exception");
         } catch (IllegalStateException e) {
             assertEquals("JWT SVID source is closed", e.getMessage());
-            assertTrue(workloadApiClient.closed);
+            assertFalse(workloadApiClient.closed);
         } catch (JwtSvidException e) {
             fail(e);
         }
@@ -446,7 +447,7 @@ class DefaultJwtSourceTest {
             assertEquals("Error creating JWT source", e.getMessage());
             assertTrue(e.getCause() instanceof InterruptedException);
             assertTrue(Thread.currentThread().isInterrupted());
-            assertTrue(silentClient.closed);
+            assertFalse(silentClient.closed);
         } finally {
             Thread.interrupted();
         }

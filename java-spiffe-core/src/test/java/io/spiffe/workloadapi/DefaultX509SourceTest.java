@@ -3,6 +3,7 @@ package io.spiffe.workloadapi;
 import com.google.protobuf.ByteString;
 import io.grpc.stub.StreamObserver;
 import io.grpc.testing.GrpcCleanupRule;
+import io.spiffe.bundle.jwtbundle.JwtBundleSet;
 import io.spiffe.bundle.x509bundle.X509Bundle;
 import io.spiffe.bundle.x509bundle.X509BundleSet;
 import io.spiffe.exception.BundleNotFoundException;
@@ -32,6 +33,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import static io.spiffe.utils.TestUtils.toUri;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -91,7 +93,7 @@ class DefaultX509SourceTest {
             fail("exceptions is expected");
         } catch (IllegalStateException e) {
             assertEquals("X.509 bundle source is closed", e.getMessage());
-            assertTrue(workloadApiClient.closed);
+            assertFalse(workloadApiClient.closed);
         } catch (BundleNotFoundException e) {
             fail("not expected exception", e);
         }
@@ -337,7 +339,7 @@ class DefaultX509SourceTest {
             assertEquals("Error creating X.509 source", e.getMessage());
             assertTrue(e.getCause() instanceof InterruptedException);
             assertTrue(Thread.currentThread().isInterrupted());
-            assertTrue(silentClient.closed);
+            assertFalse(silentClient.closed);
         } finally {
             Thread.interrupted();
         }
@@ -388,5 +390,43 @@ class DefaultX509SourceTest {
                 .newBuilder()
                 .addSvids(x509Svid)
                 .build();
+    }
+
+    @Test
+    void close_doesNotCloseACallerSuppliedClientSharedWithAnotherSource() throws Exception {
+        GrpcCleanupRule cleanup = new GrpcCleanupRule();
+        DefaultWorkloadApiClient sharedClient =
+                WorkloadApiClientTestUtil.create(new FakeWorkloadApi(), cleanup);
+
+        DefaultX509Source x509Source = DefaultX509Source.newSource(
+                DefaultX509Source.X509SourceOptions.builder()
+                        .workloadApiClient(sharedClient)
+                        .initTimeout(Duration.ofSeconds(5))
+                        .build());
+        JwtSource jwtSource = DefaultJwtSource.newSource(
+                JwtSourceOptions.builder()
+                        .workloadApiClient(sharedClient)
+                        .initTimeout(Duration.ofSeconds(5))
+                        .build());
+
+        x509Source.close();
+
+        // The caller still owns the client, so the other source keeps working and the client
+        // still accepts watches.
+        assertNotNull(jwtSource.getBundleForTrustDomain(TrustDomain.parse("example.org")));
+        assertDoesNotThrow(() -> sharedClient.watchJwtBundles(new Watcher<JwtBundleSet>() {
+            @Override
+            public void onUpdate(JwtBundleSet update) {
+                // no-op
+            }
+
+            @Override
+            public void onError(Throwable error) {
+                // no-op
+            }
+        }));
+
+        jwtSource.close();
+        sharedClient.close();
     }
 }
