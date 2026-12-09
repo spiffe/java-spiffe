@@ -373,6 +373,34 @@ class StreamObserversTest {
     @ParameterizedTest
     @EnumSource(WatchType.class)
     @SuppressWarnings("rawtypes")
+    void cancelledWithCauseStopsWatch(WatchType watchType) {
+        Watcher watcher = mock(Watcher.class);
+        RetryHandler retryHandler = mock(RetryHandler.class);
+        when(retryHandler.shouldRetry()).thenReturn(true);
+        when(retryHandler.tryScheduleRetry(any(Runnable.class))).thenReturn(true);
+
+        Context.CancellableContext cancellableContext = Context.current().withCancellation();
+        try {
+            StreamObserver<?> streamObserver =
+                    newStreamObserver(watchType, watcher, retryHandler, cancellableContext);
+            // what gRPC reports when the observer throws, for example from the watcher's onUpdate
+            RuntimeException watcherError = new RuntimeException("watcher failed");
+            streamObserver.onError(Status.CANCELLED.withCause(watcherError).asRuntimeException());
+
+            ArgumentCaptor<Throwable> errorCaptor = ArgumentCaptor.forClass(Throwable.class);
+            verify(watcher).onError(errorCaptor.capture());
+            assertInstanceOf(watchType.errorType, errorCaptor.getValue());
+            assertSame(watcherError, errorCaptor.getValue().getCause().getCause());
+            verify(retryHandler, never()).shouldRetry();
+            verify(retryHandler, never()).tryScheduleRetry(any(Runnable.class));
+        } finally {
+            cancellableContext.close();
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(WatchType.class)
+    @SuppressWarnings("rawtypes")
     void exhaustedRetriesReportTypedError(WatchType watchType) {
         Watcher watcher = mock(Watcher.class);
         RetryHandler retryHandler = mock(RetryHandler.class);

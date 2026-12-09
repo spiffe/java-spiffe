@@ -26,7 +26,7 @@ final class StreamObservers {
     private static final String STREAM_IS_COMPLETED = "Workload API stream is completed";
     // PermissionDenied is retryable, but must be reported after an update has been delivered.
     // Terminal API errors fail the watch closed. Cancelled is handled in isErrorNotRetryable: it ends the
-    // watch only when the client cancelled the call itself.
+    // watch when the client cancelled the call or when it has a cause, such as an exception from the watcher.
     private static final Set<Status.Code> NON_RETRYABLE_CODES = EnumSet.of(
             Status.Code.INVALID_ARGUMENT,
             Status.Code.UNAUTHENTICATED,
@@ -61,7 +61,7 @@ final class StreamObservers {
 
             @Override
             public void onError(final Throwable t) {
-                if (Status.fromThrowable(t).getCode() != Status.Code.CANCELLED) {
+                if (!cancellableContext.isCancelled()) {
                     log.log(Level.SEVERE, "X.509 context observer error", t);
                 }
                 handleWatchX509ContextError(t);
@@ -127,7 +127,7 @@ final class StreamObservers {
 
             @Override
             public void onError(final Throwable t) {
-                if (Status.fromThrowable(t).getCode() != Status.Code.CANCELLED) {
+                if (!cancellableContext.isCancelled()) {
                     log.log(Level.SEVERE, "X.509 bundles observer error", t);
                 }
                 handleWatchX509BundlesError(t);
@@ -192,7 +192,7 @@ final class StreamObservers {
 
             @Override
             public void onError(final Throwable t) {
-                if (Status.fromThrowable(t).getCode() != Status.Code.CANCELLED) {
+                if (!cancellableContext.isCancelled()) {
                     log.log(Level.SEVERE, "JWT observer error", t);
                 }
                 handleWatchJwtBundleError(t);
@@ -241,14 +241,14 @@ final class StreamObservers {
         return new EOFException("Workload API stream was completed by the server");
     }
 
-    // A Cancelled status also arrives when the server resets the stream (for example an agent or proxy shutting
-    // down); only a cancellation of the client's own context, such as closing the client, ends the watch.
+    // A Cancelled status sent by the server, for example when it resets the stream, has no cause and is retried;
+    // one caused by closing the client (cancelled context) or by an exception from the watcher ends the watch.
     private static boolean isErrorNotRetryable(Throwable t, Context.CancellableContext cancellableContext) {
-        Status.Code code = Status.fromThrowable(t).getCode();
-        if (code == Status.Code.CANCELLED) {
-            return cancellableContext.isCancelled();
+        Status status = Status.fromThrowable(t);
+        if (status.getCode() == Status.Code.CANCELLED) {
+            return cancellableContext.isCancelled() || status.getCause() != null;
         }
-        return NON_RETRYABLE_CODES.contains(code);
+        return NON_RETRYABLE_CODES.contains(status.getCode());
     }
 
     private static Workload.X509SVIDRequest newX509SvidRequest() {

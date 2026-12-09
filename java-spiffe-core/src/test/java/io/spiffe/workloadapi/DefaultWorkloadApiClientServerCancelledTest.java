@@ -84,6 +84,54 @@ class DefaultWorkloadApiClientServerCancelledTest {
         assertEquals(1, fakeWorkloadApi.jwtBundleRequests.get());
     }
 
+    @Test
+    void watcherThatThrowsEndsTheWatchWithoutReconnecting() throws InterruptedException {
+        CountDownLatch errors = new CountDownLatch(3);
+        RuntimeException x509ContextFailure = new RuntimeException("X.509 context watcher failed");
+        RuntimeException x509BundleFailure = new RuntimeException("X.509 bundles watcher failed");
+        RuntimeException jwtBundleFailure = new RuntimeException("JWT bundles watcher failed");
+        List<Throwable> x509ContextErrors = new CopyOnWriteArrayList<>();
+        List<Throwable> x509BundleErrors = new CopyOnWriteArrayList<>();
+        List<Throwable> jwtBundleErrors = new CopyOnWriteArrayList<>();
+
+        workloadApiClient.watchX509Context(throwingWatcher(x509ContextFailure, errors, x509ContextErrors));
+        workloadApiClient.watchX509Bundles(throwingWatcher(x509BundleFailure, errors, x509BundleErrors));
+        workloadApiClient.watchJwtBundles(throwingWatcher(jwtBundleFailure, errors, jwtBundleErrors));
+
+        assertTrue(errors.await(5, TimeUnit.SECONDS), "timed out waiting for the watches to end");
+        assertEndedOnceBy(x509ContextFailure, x509ContextErrors);
+        assertEndedOnceBy(x509BundleFailure, x509BundleErrors);
+        assertEndedOnceBy(jwtBundleFailure, jwtBundleErrors);
+        assertEquals(1, fakeWorkloadApi.x509ContextRequests.get());
+        assertEquals(1, fakeWorkloadApi.x509BundleRequests.get());
+        assertEquals(1, fakeWorkloadApi.jwtBundleRequests.get());
+    }
+
+    private static void assertEndedOnceBy(RuntimeException failure, List<Throwable> errors) {
+        assertEquals(1, errors.size());
+        boolean inCauseChain = false;
+        for (Throwable cause = errors.get(0); cause != null; cause = cause.getCause()) {
+            inCauseChain |= cause == failure;
+        }
+        assertTrue(inCauseChain, "the watcher's exception is not in the cause chain of " + errors.get(0));
+    }
+
+    private static <T> Watcher<T> throwingWatcher(RuntimeException failure, CountDownLatch errors,
+                                                  List<Throwable> recorded) {
+        return new Watcher<T>() {
+            @Override
+            public void onUpdate(T update) {
+                throw failure;
+            }
+
+            @Override
+            public void onError(Throwable error) {
+                recorded.add(error);
+                errors.countDown();
+            }
+        };
+    }
+
     private static <T> Watcher<T> recordingWatcher(CountDownLatch updates, CountDownLatch errors, List<String> events) {
         return new Watcher<T>() {
             @Override
