@@ -56,6 +56,11 @@ import static org.apache.commons.lang3.StringUtils.EMPTY;
  * Rejected updates are reported to {@code onError}; if that callback returns normally, the watch
  * remains active. An exception thrown by {@code onError} escapes the callback and prevents further retries.
  * <p>
+ * A {@code CANCELLED} status sent by the server, for example when it resets the stream while shutting down, is
+ * retried like other retryable errors. {@code CANCELLED} ends the watch when the client cancelled the call, for
+ * example by closing the client, or when gRPC cancelled it because the watcher threw while handling an update;
+ * the exception thrown by the watcher is then in the cause chain of the error passed to {@code onError}.
+ * <p>
  * Closing the client cancels its watches. A watch with an open stream reports a terminal error with a
  * {@code CANCELLED} cause. A watch that is waiting to retry has its pending retry cancelled and normally
  * reports nothing. A retry that is already running when the client is closed can still report a
