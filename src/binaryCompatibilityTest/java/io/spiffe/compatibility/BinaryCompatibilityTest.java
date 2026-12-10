@@ -44,6 +44,7 @@ class BinaryCompatibilityTest {
                         + "    mavenCentral { content { excludeGroup 'io.spiffe' } }\n"
                         + "}\n"
                         + "tasks.register('japicmp', me.champeau.gradle.japicmp.JapicmpTask)\n"
+                        + "tasks.register('japicmpExtensionPoints', me.champeau.gradle.japicmp.JapicmpTask)\n"
                         + "apply from: 'binary-compatibility.gradle'\n");
         write("gradle.properties", "org.gradle.workers.max=2\norg.gradle.jvmargs=-Xmx256m\n");
     }
@@ -175,6 +176,30 @@ class BinaryCompatibilityTest {
         assertTrue(report().contains("retained()"), report());
         assertFalse(report().contains("Hidden"), report());
         assertFalse(report().contains("Generated"), report());
+    }
+
+    @Test
+    void checksSupportedExtensionPointsInInternalPackage() throws IOException {
+        String wrapper = "io/spiffe/workloadapi/internal/ManagedChannelWrapper.java";
+        String hidden = "io/spiffe/workloadapi/internal/Hidden.java";
+        publish("1.0.0", "",
+                wrapper, "package io.spiffe.workloadapi.internal; public class ManagedChannelWrapper { "
+                        + "public ManagedChannelWrapper() {} public ManagedChannelWrapper(Runnable onClose) {} }",
+                hidden, "package io.spiffe.workloadapi.internal; public class Hidden { public void removed() {} }");
+        current("");
+        write("src/main/java/" + hidden, "package io.spiffe.workloadapi.internal; public class Hidden {}");
+        write("src/main/java/" + wrapper, "package io.spiffe.workloadapi.internal; public class ManagedChannelWrapper { "
+                + "public ManagedChannelWrapper() {} public ManagedChannelWrapper(Runnable onClose) {} }");
+        runner("check").build();
+
+        write("src/main/java/" + wrapper, "package io.spiffe.workloadapi.internal; public class ManagedChannelWrapper { "
+                + "public ManagedChannelWrapper(Runnable onClose) {} }");
+        BuildResult result = runner("check").buildAndFail();
+
+        assertEquals(TaskOutcome.FAILED, result.task(":japicmpExtensionPoints").getOutcome());
+        String report = Files.readString(projectDir.resolve("build/reports/japicmp/japicmpExtensionPoints.txt"));
+        assertTrue(report.contains("ManagedChannelWrapper"), report);
+        assertFalse(report.contains("Hidden"), report);
     }
 
     private void current(String members) throws IOException {

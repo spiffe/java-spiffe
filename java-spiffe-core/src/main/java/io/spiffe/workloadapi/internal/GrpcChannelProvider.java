@@ -14,8 +14,8 @@ import java.util.concurrent.ExecutorService;
  * {@link ManagedChannelWrapper}, is a supported extension point: applications and libraries may register
  * their own provider, for example one built on {@code grpc-netty-shaded} for every platform, and it is kept
  * compatible like the public API. The first provider whose {@link #isSupported()} returns true is used; if
- * none does, the first one that loads. Register a single provider, or providers whose {@link #isSupported()}
- * results don't overlap.
+ * none does, the first one that loads. Register a single provider: {@code java-spiffe-provider} brings in
+ * {@code grpc-netty-linux} at runtime, so exclude it when you register your own.
  */
 public interface GrpcChannelProvider {
 
