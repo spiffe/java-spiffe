@@ -64,6 +64,9 @@ def japicmpExtensionPoints = tasks.named('japicmpExtensionPoints') {
     description = 'Checks binary compatibility of the supported extension points in internal packages.'
     classIncludes = ['io.spiffe.workloadapi.internal.GrpcChannelProvider',
                      'io.spiffe.workloadapi.internal.ManagedChannelWrapper']
+    // Adding an abstract method to GrpcChannelProvider is binary compatible for japicmp but breaks existing
+    // providers with AbstractMethodError; a default method stays allowed.
+    failOnSourceIncompatibility = true
 }
 
 def japicmp = tasks.named('japicmp') {
