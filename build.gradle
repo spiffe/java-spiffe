@@ -137,6 +137,7 @@ configure(libraryProjects) {
 configure([project(':java-spiffe-core'), project(':java-spiffe-provider')]) {
     apply plugin: 'me.champeau.gradle.japicmp'
     tasks.register('japicmp', me.champeau.gradle.japicmp.JapicmpTask)
+    tasks.register('japicmpExtensionPoints', me.champeau.gradle.japicmp.JapicmpTask)
     apply from: rootProject.file('gradle/binary-compatibility.gradle')
 }
 

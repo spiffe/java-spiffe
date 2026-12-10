@@ -7,6 +7,7 @@
 * Add `SpiffeIdVerifier.acceptIdPrefix()`, a factory method for verifiers that accept a SPIFFE ID and any SPIFFE ID under its path, matching on path segment boundaries in the same trust domain
 * Add `SpiffeId.fromPath()` to build a SPIFFE ID from a trust domain and a path, and `appendPath()`, `appendSegments()`, `replacePath()` and `replaceSegments()` to derive a SPIFFE ID with an extended or different path in the same trust domain
 * Add the `svidPicker` option to `JwtSourceOptions`, a function that chooses the JWT-SVID that `fetchJwtSvid` returns in `DefaultJwtSource` and `CachedJwtSource` from the JWT-SVIDs that the Workload API returns, for example by hint. Without it, the first JWT-SVID is returned, as before
+* Add a supported extension point for custom Workload API transports: `io.spiffe.workloadapi.internal.GrpcChannelProvider` and `io.spiffe.workloadapi.internal.ManagedChannelWrapper`. They stay in the `internal` package but are kept binary compatible like the public API, and japicmp checks them. Register a single provider in `META-INF/services/io.spiffe.workloadapi.internal.GrpcChannelProvider`, and exclude `grpc-netty-linux`, which `java-spiffe-provider` brings in at runtime
 
 ### Changed
 

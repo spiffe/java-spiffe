@@ -44,6 +44,7 @@ class BinaryCompatibilityTest {
                         + "    mavenCentral { content { excludeGroup 'io.spiffe' } }\n"
                         + "}\n"
                         + "tasks.register('japicmp', me.champeau.gradle.japicmp.JapicmpTask)\n"
+                        + "tasks.register('japicmpExtensionPoints', me.champeau.gradle.japicmp.JapicmpTask)\n"
                         + "apply from: 'binary-compatibility.gradle'\n");
         write("gradle.properties", "org.gradle.workers.max=2\norg.gradle.jvmargs=-Xmx256m\n");
     }
@@ -175,6 +176,40 @@ class BinaryCompatibilityTest {
         assertTrue(report().contains("retained()"), report());
         assertFalse(report().contains("Hidden"), report());
         assertFalse(report().contains("Generated"), report());
+    }
+
+    @Test
+    void checksSupportedExtensionPointsInInternalPackage() throws IOException {
+        String provider = "io/spiffe/workloadapi/internal/GrpcChannelProvider.java";
+        String wrapper = "io/spiffe/workloadapi/internal/ManagedChannelWrapper.java";
+        String hidden = "io/spiffe/workloadapi/internal/Hidden.java";
+        String providerSource = "package io.spiffe.workloadapi.internal; public interface GrpcChannelProvider { "
+                + "boolean isSupported(); ";
+        String wrapperSource = "package io.spiffe.workloadapi.internal; public class ManagedChannelWrapper { "
+                + "public ManagedChannelWrapper(Runnable onClose) {} ";
+        publish("1.0.0", "",
+                provider, providerSource + "}",
+                wrapper, wrapperSource + "public ManagedChannelWrapper() {} }",
+                hidden, "package io.spiffe.workloadapi.internal; public class Hidden { public void removed() {} }");
+        current("");
+        write("src/main/java/" + hidden, "package io.spiffe.workloadapi.internal; public class Hidden {}");
+        write("src/main/java/" + wrapper, wrapperSource + "public ManagedChannelWrapper() {} }");
+        write("src/main/java/" + provider, providerSource + "default boolean isPreferred() { return false; } }");
+        runner("check").build();
+
+        write("src/main/java/" + provider, providerSource + "boolean isPreferred(); }");
+        assertEquals(TaskOutcome.FAILED, runner("check").buildAndFail().task(":japicmpExtensionPoints").getOutcome());
+        assertTrue(extensionPointsReport().contains("isPreferred()"), extensionPointsReport());
+
+        write("src/main/java/" + provider, providerSource + "}");
+        write("src/main/java/" + wrapper, wrapperSource + "}");
+        assertEquals(TaskOutcome.FAILED, runner("check").buildAndFail().task(":japicmpExtensionPoints").getOutcome());
+        assertTrue(extensionPointsReport().contains("ManagedChannelWrapper"), extensionPointsReport());
+        assertFalse(extensionPointsReport().contains("Hidden"), extensionPointsReport());
+    }
+
+    private String extensionPointsReport() throws IOException {
+        return Files.readString(projectDir.resolve("build/reports/japicmp/japicmpExtensionPoints.txt"));
     }
 
     private void current(String members) throws IOException {

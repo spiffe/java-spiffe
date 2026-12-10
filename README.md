@@ -121,6 +121,16 @@ Applications building their own shaded JAR must preserve and merge
 `META-INF/services/io.spiffe.workloadapi.internal.GrpcChannelProvider` registrations. For Gradle Shadow, configure
 `mergeServiceFiles()`.
 
+#### Custom transports
+
+`io.spiffe.workloadapi.internal.GrpcChannelProvider` is a supported extension point, even though it lives in an
+`internal` package. An application or library that needs another transport (for example one provider built on
+`grpc-netty-shaded` for every platform) can implement it, return a `ManagedChannelWrapper` from `newChannel`, and
+register the class in `META-INF/services/io.spiffe.workloadapi.internal.GrpcChannelProvider` instead of adding a
+`grpc-netty-*` module. Core uses the first provider whose `isSupported()` returns true, and otherwise the first one
+that loads, so register only one provider: `java-spiffe-provider` brings in `grpc-netty-linux` at runtime, so exclude
+it when you register your own.
+
 ### MacOS Support
 
 #### x86 Architecture
