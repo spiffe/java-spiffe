@@ -386,8 +386,8 @@ class SpiffeSslContextFactoryTest {
             server.wrap(empty, serverToClient);
             runDelegatedTasks(server);
 
-            clientToServer.flip();
-            serverToClient.flip();
+            ((java.nio.Buffer) clientToServer).flip();
+            ((java.nio.Buffer) serverToClient).flip();
             client.unwrap(serverToClient, clientIn);
             runDelegatedTasks(client);
             server.unwrap(clientToServer, serverIn);

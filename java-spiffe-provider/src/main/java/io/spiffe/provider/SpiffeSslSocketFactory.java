@@ -45,6 +45,11 @@ public class SpiffeSslSocketFactory extends SSLSocketFactory {
      * can be configured through the property 'ssl.spiffe.accept', separating the SPIFFE IDs using commas
      * without spaces, e.g., '-Dssl.spiffe.accept=spiffe://domain.test/service,spiffe://example.org/app'
      * If the property is not set, any SPIFFE ID will be accepted in a TLS connection.
+     * <p>
+     * The peer is checked after the initial handshake of each connection, including a handshake that resumes an
+     * earlier session. To opt out, use
+     * {@link #SpiffeSslSocketFactory(SslContextOptions)} with
+     * {@link SslContextOptions.SslContextOptionsBuilder#revalidatePeerOnHandshake(boolean)} set to false.
      *
      * @throws NoSuchAlgorithmException if there is a problem creating the SSL context
      * @throws KeyManagementException   if there is a problem initializing the SSL context

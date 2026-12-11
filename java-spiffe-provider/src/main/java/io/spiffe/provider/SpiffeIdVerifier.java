@@ -11,12 +11,18 @@ import java.util.Objects;
 import java.util.Set;
 
 /**
- * Verifies the SPIFFE ID of a peer's X.509-SVID during a TLS handshake.
+ * Verifies the SPIFFE ID of a peer's X.509-SVID for a TLS connection.
  * <p>
  * A verifier is called after the peer's certificate chain has been verified against the X.509 bundles, and decides
- * whether the peer is authorized. The static factory methods return verifiers for the common cases: accepting any
- * SPIFFE ID, a specific SPIFFE ID, any SPIFFE ID under a SPIFFE ID prefix, one of a set of SPIFFE IDs, or any SPIFFE
- * ID in a trust domain.
+ * whether the peer is authorized. It can be called more than once for one connection: by the trust manager during a
+ * full handshake, and, with contexts from {@link SpiffeSslContextFactory} that validate the peer on resumed sessions,
+ * again after each handshake, including a resumed one. Calls happen on the thread that performs the handshake or calls
+ * {@code wrap} or {@code unwrap}, which can be an event loop, or, on a socket, on the thread that delivers handshake
+ * events or that calls {@code getSession()}, {@code startHandshake()} or a write. A verifier must therefore be safe to
+ * repeat, must not count calls as connections, and should not block. Any exception or error it throws rejects the peer.
+ * <p>
+ * The static factory methods return verifiers for the common cases: accepting any SPIFFE ID, a specific SPIFFE ID,
+ * any SPIFFE ID under a SPIFFE ID prefix, one of a set of SPIFFE IDs, or any SPIFFE ID in a trust domain.
  */
 public interface SpiffeIdVerifier {
     /**

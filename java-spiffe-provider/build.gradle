@@ -9,6 +9,45 @@ tasks.named('assemble') {
     dependsOn(tasks.named('shadowJar'))
 }
 
+// TLS tests against a real SPIRE agent. Run by .github/workflows/scripts/integration-tests.sh, not by 'check'.
+sourceSets {
+    integrationTest {
+        java.srcDir file('src/integrationTest/java')
+        resources.srcDir file('src/integrationTest/resources')
+
+        compileClasspath += sourceSets.main.output + sourceSets.test.output
+        runtimeClasspath += sourceSets.main.output + sourceSets.test.output
+    }
+}
+
+configurations {
+    integrationTestImplementation.extendsFrom(testImplementation)
+    integrationTestRuntimeOnly.extendsFrom(testRuntimeOnly)
+    integrationTestCompileOnly.extendsFrom(testCompileOnly)
+}
+
+// HttpClient in the integration tests needs Java 11. CI runs them on Java 17 and later.
+tasks.named('compileIntegrationTestJava') {
+    options.release = 11
+}
+
+tasks.register('integrationTest', Test) {
+    description = 'Runs integration tests.'
+    group = 'verification'
+
+    useJUnitPlatform()
+    testClassesDirs = sourceSets.integrationTest.output.classesDirs
+    classpath = sourceSets.integrationTest.runtimeClasspath
+    // Tests for known issues are opt-in: -Pspiffe.it.knownIssues=true
+    systemProperty 'spiffe.it.knownIssues', findProperty('spiffe.it.knownIssues') ?: 'false'
+    testLogging {
+        events 'passed', 'skipped', 'failed'
+        exceptionFormat 'full'
+    }
+
+    shouldRunAfter(tasks.named('test'))
+}
+
 shadowJar {
     mergeServiceFiles()
     archiveClassifier = "all-${osdetector.classifier}"
@@ -33,4 +72,9 @@ dependencies {
     }
 
     testImplementation(testFixtures(project(":java-spiffe-core")))
+    testImplementation "org.bouncycastle:bcpkix-jdk15on:1.70"
+
+    // TLS clients and servers that applications use with these contexts: gRPC on Netty, and Netty's HTTP/2 codec
+    integrationTestImplementation "io.grpc:grpc-netty-shaded:${grpcVersion}"
+    integrationTestImplementation "io.grpc:grpc-stub:${grpcVersion}"
 }

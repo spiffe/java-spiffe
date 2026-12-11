@@ -2,8 +2,27 @@
 
 ## [Unreleased]
 
+### Security
+
+* Fix peer validation being skipped on resumed TLS sessions ([GHSA-w53v-q5q4-h4hc](https://github.com/spiffe/java-spiffe/security/advisories/GHSA-w53v-q5q4-h4hc)). JSSE doesn't call the trust manager when it resumes a session, so a peer that passed once could keep connecting after its SPIFFE ID was no longer accepted, its authority was removed or its SVID expired.
+
+### Breaking changes
+
+* **Peer validation on resumed sessions:** contexts from `SpiffeSslContextFactory` and sockets from `SpiffeSslSocketFactory` now revalidate the peer after the initial handshake of each connection, including when it resumes an existing session, and when a renegotiation establishes a new session. Before application data is exchanged, they validate the peer's certificate chain against the current bundle, check certificate validity and apply the SPIFFE ID policy, and reject a peer that no longer passes. Session resumption stays enabled. To migrate:
+  * **Wrapped sockets and engines:** casting them to provider classes such as `sun.security.ssl` types fails. Use the `javax.net.ssl` APIs. `SSLContext.init` on a returned context throws `KeyManagementException`; create a new context instead.
+  * **Jetty with ALPN:** Jetty 10 and 12 fail every ALPN handshake on these contexts. Opt out for them.
+  * **Verifiers:** a `SpiffeIdVerifier` or `acceptedSpiffeIdsSupplier` can be called more than once per connection and on other threads. Make it safe to repeat and avoid blocking.
+  * **Handshake listeners:** on a socket, a `HandshakeCompletedListener` runs on a thread of its own, after the check, with the session that passed it most recently.
+  * **SunJSSE server sockets on JDK 13+:** a client that keeps offering a rejected stateless ticket (one from another library, on another TLS provider such as Conscrypt, or one that opted out) can fail to reconnect until its cached session expires. If you serve such clients, run the server JVM with `-Djdk.tls.server.enableSessionTicketExtension=false`. This also applies to the JDK's `HttpsServer` on JDK 17 and 21 with TLS 1.2.
+  * **Opting out:** `SslContextOptions.builder().revalidatePeerOnHandshake(false)` restores the previous behavior: resumed sessions are then not checked against the current bundle, validity or SPIFFE ID policy. The no-argument `SpiffeSslSocketFactory` constructor and the public `SslContextOptions` constructors can't opt out.
+* **Not covered:** contexts built directly from `SpiffeKeyManager`, `SpiffeTrustManager` or their factories, including the Java Security provider configuration and gRPC contexts from `GrpcSslContexts`, still don't check resumed sessions. For gRPC, use a Netty `JdkSslContext` around a context from `SpiffeSslContextFactory`.
+* **Known issue:** after an SVID rotation, a client can deadlock in SunJSSE's session cache (JDK 8 to 25) if a cached session past its timeout is invalidated by another thread at the same moment.
+
+See [Validate the peer on resumed sessions](java-spiffe-provider/README.md#validate-the-peer-on-resumed-sessions) for the details: rechecks, rejection and close behavior, session views, alerts and the full list of limitations.
+
 ### Added
 
+* Add the `SslContextOptions` builder method `revalidatePeerOnHandshake(boolean)` and the `isRevalidatePeerOnHandshake()` getter to control peer validation for each new TLS session
 * Add `SpiffeIdVerifier.acceptIdPrefix()`, a factory method for verifiers that accept a SPIFFE ID and any SPIFFE ID under its path, matching on path segment boundaries in the same trust domain
 * Add `SpiffeId.fromPath()` to build a SPIFFE ID from a trust domain and a path, and `appendPath()`, `appendSegments()`, `replacePath()` and `replaceSegments()` to derive a SPIFFE ID with an extended or different path in the same trust domain
 * Add the `svidPicker` option to `JwtSourceOptions`, a function that chooses the JWT-SVID that `fetchJwtSvid` returns in `DefaultJwtSource` and `CachedJwtSource` from the JWT-SVIDs that the Workload API returns, for example by hint. Without it, the first JWT-SVID is returned, as before

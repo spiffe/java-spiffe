@@ -4,7 +4,9 @@ This module provides a Java Security Provider implementation supporting X.509-SV
 creating `SSLContext` that are backed by the Workload API.
 
 Before upgrading from 0.8.17, review the [0.9.0 upgrade instructions](../CHANGELOG.md#upgrade-considerations), especially the stricter TLS peer
-validation and the order in which `SpiffeIdVerifier` is called.
+validation and the order in which `SpiffeIdVerifier` is called. Before upgrading from 0.9.0, review the
+[unreleased breaking changes](../CHANGELOG.md#unreleased): SSL contexts now
+[validate the peer on resumed sessions](#validate-the-peer-on-resumed-sessions) by default.
 
 ## Create an SSL Context backed by the Workload API
 
@@ -52,9 +54,12 @@ the list of SPIFFE IDs from a file.
 ### Verify peer SPIFFE IDs with a custom verifier
 
 To accept peers by rule instead of from a Supplier of SPIFFE IDs, configure a `SpiffeIdVerifier`. The verifier is
-called during each TLS handshake, after the peer's certificate chain has been verified against the X.509 bundles, with
-the peer's SPIFFE ID and certificate chain. Throwing a `SpiffeVerificationException` rejects the peer and fails the
-handshake.
+called during each full TLS handshake, after the peer's certificate chain has been verified against the X.509 bundles,
+with the peer's SPIFFE ID and certificate chain. Contexts from `SpiffeSslContextFactory` also call it after the
+initial handshake of each connection, including one that resumes a session, unless you opt out of
+[validating the peer on resumed sessions](#validate-the-peer-on-resumed-sessions). It can therefore be called more
+than once for a connection. Throwing a `SpiffeVerificationException` rejects the peer. In the checks after the
+handshake, any other exception or error thrown by the verifier also rejects the peer.
 
 `SpiffeIdVerifier` has factory methods for the common cases:
 
@@ -106,7 +111,154 @@ throws an `IllegalArgumentException` if the options configure either of them tog
 `SpiffeTrustManager` can also be created directly with a `SpiffeIdVerifier`, see
 [Configure it programmatically](#configure-it-programmatically).
 
+### Validate the peer on resumed sessions
+
+JSSE can resume an earlier TLS session without calling the trust manager. For this reason, the contexts returned by
+`SpiffeSslContextFactory`, and the sockets created by `SpiffeSslSocketFactory`, check the peer after the initial
+handshake of each connection by default, including a handshake that resumes an earlier session. Session resumption
+remains enabled: JSSE still decides which sessions are resumed. The sockets and engines apply the same bundle,
+certificate path, validity period and SPIFFE ID checks to the peer certificate chain of the session before
+application data is exchanged. No configuration is needed.
+
+A server checks the client's certificate chain when the session has one. It rejects a session without one only if it
+requires client authentication, and accepts an anonymous client otherwise.
+
+To turn this off, set `revalidatePeerOnHandshake(false)`:
+
+```java
+SslContextOptions options = SslContextOptions.builder()
+        .x509Source(x509Source)
+        .spiffeIdVerifier(SpiffeIdVerifier.acceptMemberOf(TrustDomain.parse("example.org")))
+        .revalidatePeerOnHandshake(false)
+        .build();
+SSLContext sslContext = SpiffeSslContextFactory.getSslContext(options);
+```
+
+**Without re-validation, a resumed connection is not checked against the current X.509 bundles, certificate validity
+period or SPIFFE ID policy: it relies on the checks made when the session was first established.** A peer that was
+accepted once can keep resuming after it is no longer accepted by the SPIFFE ID policy, after the authority that
+issued its certificate is removed from the bundle, or after its certificate expires. Opt out only if that is
+acceptable.
+
+What opting out gives you:
+
+* The context, sockets, server sockets and engines are those of the TLS provider, so code can cast them to provider
+  classes, and the context can be initialized again.
+* The checks run only during full handshakes, so the verifier is not called for resumed ones.
+* A resumed handshake does not pay for the extra checks. Their cost depends on the JDK and key type.
+
+With re-validation, which is the default:
+
+* The returned sockets, server sockets and engines wrap those of the TLS provider, so code that casts them to provider
+  classes does not work. The context cannot be initialized again: `SSLContext.init` throws a `KeyManagementException`.
+* Libraries that check the class of the engine do not work with it. Jetty 10 and 12 negotiate ALPN only with
+  engines of the JDK, so an HTTP/2 or other ALPN connector on this context fails every TLS handshake. Opt out for
+  Jetty servers and clients that use ALPN.
+* The checks can run more than once for a connection, so a verifier must not depend on the number of calls. For
+  example, a full handshake is checked by the trust manager and again afterwards. The checks run on the thread
+  that performs the handshake or calls `wrap` or `unwrap`, which can be an event loop, or, on a socket, on the
+  thread that delivers handshake events or that calls `getSession()`, `startHandshake()` or a write.
+* On a socket, a second explicit `startHandshake()` runs the checks again and closes the socket on rejection. It
+  checks the current session before the TLS provider starts the new handshake, so a peer that is no longer accepted
+  is rejected at once, even if the provider's handshake would have to wait for the peer, for example behind a write
+  that is blocked because the peer does not read. When the provider returns, a session that its handshake installed
+  is checked too; with SunJSSE the new handshake usually completes later, inside a read or a write, and is checked
+  there. A session is checked against the client authentication requirement of its own handshake, so requiring
+  client authentication and calling `startHandshake()` keeps an anonymous session until the renegotiation completes.
+  New reads, writes, and `getSession()` calls wait while a check runs. They do not wait for the provider's
+  handshake, which can need them to make progress. I/O already admitted to the provider can continue. A rejection is
+  recorded at once, and every later call on the socket fails with it. The provider's socket is then closed, and
+  SunJSSE's close can wait for a writer that is blocked because the peer does not read, until that writer is
+  released. The close runs on one of four threads shared by all sockets, and the rejecting call waits for it only
+  briefly; when all four are waiting, the rejecting call closes on its own thread and returns only once its peer
+  reads. A thread that rechecks connections in turn can therefore be held up by a peer with several connections it
+  does not read: recheck each connection on its own thread if that matters, or set `SO_LINGER` on the socket (JDK 11
+  and later), which bounds how long SunJSSE's close waits. Closing the socket while the close runs returns without
+  waiting for it. A renegotiation that completes inside a read or a write and establishes a session other than the
+  one last checked, such as a TLS 1.2 renegotiation that resumes another session without calling the trust manager,
+  is checked before the read returns its data or the write returns, and before listeners and `getSession()` see the
+  session. With several reading threads, the check covers the session each read's data arrived under. Writes are
+  checked per writing thread: a write is not held back while another thread's read completes a renegotiation, as
+  writes stay free during a check. A `HandshakeCompletedListener` is called on a thread of its own, as SunJSSE calls
+  it, whichever TLS provider is used: once for each handshake the provider reports, after the check, and not once
+  the peer has been rejected or the socket closed: events not yet delivered when the socket closes are dropped. The
+  cutoff is when delivery of an event starts: an event whose delivery had started when `close()` was called can
+  still reach its listener just after `close()` returns. Its event carries the session that passed the check most
+  recently, so a listener never receives a session that has not passed the check. A renegotiation that keeps the
+  checked session object is not checked again.
+* On an engine, the checks run once for each new session: when the engine reports that a handshake finished, or
+  before the session's first application data. A TLS 1.3 KeyUpdate or session ticket keeps the session and is not
+  checked again. A renegotiation that establishes a new session is checked. Until a session has passed the check,
+  including during the initial handshake, the engine's `getSession()` returns an unverified `ExtendedSSLSession`
+  view. It keeps the buffer sizes, the protocol and the requested server names, withholds identities, and rejects
+  `putValue`. `getHandshakeSession()` returns such a view during a handshake, on sockets too, and `null` during the
+  check. Application data is held back pending the check and discarded on rejection.
+* Whether a TLS 1.2 renegotiation that resumes the current session is checked again depends on the JDK. On JDK 8 and
+  11 it keeps the session object and is not. From JDK 13 on, a server with stateless session tickets installs a new
+  session object, which is checked.
+* When a resumed handshake is rejected, the peer does not receive a certificate alert. A server engine makes the
+  TLS provider queue a fatal `bad_record_mac` alert, because a client drops a session on a fatal alert but not when
+  the connection only closes. The `wrap` or `unwrap` that rejects the peer throws and returns no alert bytes: as the
+  `SSLEngine` contract asks, call `wrap` again after the failure and send what it produces, as Netty does, or the
+  alert is never sent and the client keeps the session. Other rejections only close the connection.
+* With SunJSSE, a client drops cached sessions negotiated with a certificate other than its current SVID as soon as a
+  connection resumes one. After a rotation, the next connection still resumes with the old SVID, and the server
+  accepts it while that SVID is valid (once it has expired, the resumption is rejected instead). That connection
+  drops the session, and the one after presents the new SVID in a full handshake. A server cannot make a client drop
+  a session ticket: a client that kept resuming with an expired SVID would be rejected on every attempt.
+  Dropping a session also removes the cached entry for its server's host and port, which can hold a session already
+  negotiated with the new SVID, so a rotation can cost one more full handshake. A connection looks for outdated
+  sessions in the cache after its handshake. A socket looks once more when its first read returns; an engine looks on
+  each handshake event, such as a session ticket or a KeyUpdate, until application data arrives. A client on another
+  TLS provider can behave like one that opted out: with Conscrypt 2.10.0, it keeps resuming with the old SVID.
+  Looking through the cache uses `SSLSessionContext.getIds()`, and in SunJSSE, JDK 8 to 25, that call can deadlock:
+  it invalidates sessions whose timeout has passed while it holds the cache's lock, and invalidating a session takes
+  the session's lock and then the cache's. These contexts never run two of their own lookups or invalidations at
+  once, but SunJSSE also invalidates a timed-out session itself, for example when a handshake finds it in the cache,
+  and that can meet a lookup. It needs a session past its timeout (24 hours by default) that is still cached, an
+  SVID rotation, and a reconnect that finds that session at the same moment. Any code that calls `getIds()` on a
+  client session cache has the same exposure; a client that opts out does not look through the cache.
+
+**Server sockets and clients that keep rejected sessions.** A server socket cannot send that alert, and the JDK's
+`HttpsServer` on JDK 17 and 21 does not send it on TLS 1.2. From JDK 13 on, a SunJSSE server issues stateless session
+tickets, which a rejection cannot revoke. When a resumed session is rejected, for example because the client's SVID
+expired, a client that does not drop the session on its own is rejected on every connection until the session
+expires from its cache, after 24 hours by default in SunJSSE. Such clients are those not built on these contexts,
+clients of these contexts that opted out with `revalidatePeerOnHandshake(false)`, and clients on another TLS
+provider, such as Conscrypt 2.10.0. To prevent this, run such servers, `HttpsServer` included, with this system
+property:
+
+```
+-Djdk.tls.server.enableSessionTicketExtension=false
+```
+
+The server then keeps sessions in its own cache, the rejection removes the session, and the client's next connection
+uses a full handshake. The property applies to every TLS server in the JVM that uses SunJSSE. It is not needed for
+server engines whose callers wrap again after a rejection, or when all clients use these contexts on SunJSSE without
+opting out.
+
+With the property, or other stateful server session tickets, an application that reads the server session cache
+directly through `getServerSessionContext()` can see a resumed session whose check is still pending, or that the
+check then rejects. Take the peer identity from the connection's socket or engine instead.
+
+The setting covers only one side of a connection. Each side that must check its peer needs re-validation.
+
+**Only `SpiffeSslContextFactory` and `SpiffeSslSocketFactory` do this.** An `SSLContext` or TLS library configured
+directly with `SpiffeKeyManagerFactory`, `SpiffeTrustManagerFactory`, `SpiffeKeyManager` or `SpiffeTrustManager` does
+not validate the peer on resumed sessions. This includes
+[the Java Security architecture setup](#plug-java-spiffe-provider-into-java-security-architecture), such as the
+[Tomcat connector](#configure-a-tomcat-connector), and
+[gRPC SSL contexts](#with-key-and-trust-managers-and-grpcsslcontexts) built from key and trust managers, with either of
+Netty's TLS providers. For gRPC, use a [`JdkSslContext` around a factory context](#create-mtls-grpc-server-and-client).
+
+A session timeout set through `SSLSessionContext.setSessionTimeout` is not an equivalent control. In tests with
+SunJSSE on JDK 17, 21 and 25, a server's timeout did not limit how long a client could keep resuming with session
+tickets.
+
 ## Plug Java SPIFFE Provider into Java Security architecture
+
+> Resumed TLS sessions are not validated again in this setup. See
+> [Validate the peer on resumed sessions](#validate-the-peer-on-resumed-sessions).
 
 Java Security Providers are configured in the master security properties file `<java-home>/jre/lib/security/java.security`. 
 
@@ -276,6 +428,44 @@ A Tomcat TLS connector that uses the `Spiffe` KeyStore can be configured as foll
 ```
 
 ### Create mTLS GRPC server and client
+
+gRPC on Netty validates the peer on resumed sessions when its `SslContext` is a Netty `JdkSslContext` built from a
+context of `SpiffeSslContextFactory`. TLS then runs on the JDK's provider, with ALPN for `h2`:
+
+```
+    X509Source x509Source = DefaultX509Source.newSource();
+    SSLContext serverContext = SpiffeSslContextFactory.getSslContext(SslContextOptions.builder()
+            .x509Source(x509Source)
+            .acceptedSpiffeIdsSupplier(() -> SpiffeIdUtils.toSetOfSpiffeIds("spiffe://example.org/workload-client"))
+            .build());
+
+    ApplicationProtocolConfig alpn = new ApplicationProtocolConfig(ApplicationProtocolConfig.Protocol.ALPN,
+            ApplicationProtocolConfig.SelectorFailureBehavior.NO_ADVERTISE,
+            ApplicationProtocolConfig.SelectedListenerFailureBehavior.ACCEPT, ApplicationProtocolNames.HTTP_2);
+
+    Server server = NettyServerBuilder.forPort(9000)
+            .addService(new GreetingServiceImpl())
+            .sslContext(new JdkSslContext(serverContext, false, null, IdentityCipherSuiteFilter.INSTANCE, alpn,
+                    ClientAuth.REQUIRE, null, false))
+            .build();
+```
+
+The client does the same with a context that accepts the server's SPIFFE ID:
+
+```
+    ManagedChannel channel = NettyChannelBuilder.forAddress("localhost", 9000)
+            .sslContext(new JdkSslContext(clientContext, true, null, IdentityCipherSuiteFilter.INSTANCE, alpn,
+                    ClientAuth.NONE, null, false))
+            .build();
+```
+
+[`RealTlsClientsIntegrationTest`](src/integrationTest/java/io/spiffe/provider/RealTlsClientsIntegrationTest.java)
+runs this setup against SPIRE.
+
+#### With key and trust managers and `GrpcSslContexts`
+
+> Resumed TLS sessions are not validated again in these examples, with either of Netty's TLS providers (the default,
+> OpenSSL, or the JDK's). See [Validate the peer on resumed sessions](#validate-the-peer-on-resumed-sessions).
 
 Prerequisite: Having the SPIFFE Provider configured through the `java.security`, or
 [installed programmatically](#install-the-provider-programmatically).

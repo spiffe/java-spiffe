@@ -9,6 +9,11 @@ export SPIFFE_ENDPOINT_SOCKET="unix:/tmp/spire-agent/public/api.sock"
 
 spire_version="1.16.0"
 spire_folder="spire-${spire_version}"
+case "$(uname -m)" in
+  x86_64 | amd64) spire_arch="amd64" ;;
+  aarch64 | arm64) spire_arch="arm64" ;;
+  *) echo "Unsupported architecture: $(uname -m)" >&2; exit 1 ;;
+esac
 spire_server_log_file="/tmp/spire-server/server.log"
 spire_agent_log_file="/tmp/spire-agent/agent.log"
 
@@ -24,7 +29,7 @@ function cleanup() {
 trap cleanup EXIT
 
 # Install and run a SPIRE server
-curl -s -N -L https://github.com/spiffe/spire/releases/download/v${spire_version}/spire-${spire_version}-linux-amd64-musl.tar.gz | tar xz
+curl -s -N -L https://github.com/spiffe/spire/releases/download/v${spire_version}/spire-${spire_version}-linux-${spire_arch}-musl.tar.gz | tar xz
 pushd "${spire_folder}"
 mkdir -p /tmp/spire-server
 bin/spire-server run -config conf/server/server.conf > "${spire_server_log_file}" 2>&1 &
@@ -68,10 +73,12 @@ if [ ${spire_agent_started} -ne 1 ]; then
     exit 1
 fi
 
-# Register the workload through UID with the SPIFFE ID "spiffe://example.org/myservice"
-bin/spire-server entry create -parentID ${agent_id} -spiffeID spiffe://example.org/myservice -selector unix:uid:$(id -u)
+# Register the workload through UID with the SPIFFE ID "spiffe://example.org/myservice".
+# A short X.509-SVID TTL lets the provider tests observe SVID rotation.
+bin/spire-server entry create -parentID ${agent_id} -spiffeID spiffe://example.org/myservice -selector unix:uid:$(id -u) \
+  -x509SVIDTTL 60
 sleep 10  # this value is derived from the default Agent sync interval
 popd
 
-# Run only the integration tests
-./gradlew integrationTest
+# Run only the integration tests (java-spiffe-core and java-spiffe-provider)
+./gradlew integrationTest "$@"
