@@ -15,7 +15,7 @@ and failure exit handling.
 
 On Linux:
 
-`java -jar java-spiffe-helper-0.9.0-linux-x86_64.jar`
+`java -jar java-spiffe-helper-0.10.0-linux-x86_64.jar`
 
 For macOS, build the Helper locally from the repository root on the target architecture. The tag release workflow
 builds the published Helper JAR on Ubuntu; the macOS examples below use locally built JARs.
@@ -29,13 +29,13 @@ The output is written to `java-spiffe-helper/build/libs/` with a classifier for 
 On macOS x86_64, run the locally built JAR:
 
 ```sh
-java -jar java-spiffe-helper/build/libs/java-spiffe-helper-0.9.0-osx-x86_64.jar
+java -jar java-spiffe-helper/build/libs/java-spiffe-helper-0.10.0-osx-x86_64.jar
 ```
 
 On macOS aarch64, run the locally built JAR:
 
 ```sh
-java -jar java-spiffe-helper/build/libs/java-spiffe-helper-0.9.0-osx-aarch_64.jar
+java -jar java-spiffe-helper/build/libs/java-spiffe-helper-0.10.0-osx-aarch_64.jar
 ```
 
 You can run the utility with the `-c` or `--config` option to specify the path to the configuration file. By default, it

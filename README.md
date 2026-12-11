@@ -28,7 +28,7 @@ See the [changelog](CHANGELOG.md) for release notes and upgrade considerations.
 Download
 --------
 
-The JARs can be downloaded from [Maven Central](https://search.maven.org/search?q=g:io.spiffe%20AND%20v:0.9.0).
+The JARs can be downloaded from [Maven Central](https://search.maven.org/search?q=g:io.spiffe%20AND%20v:0.10.0).
 
 The dependencies can be added to `pom.xml`
 
@@ -37,7 +37,7 @@ To import the `java-spiffe-provider` component:
 <dependency>
   <groupId>io.spiffe</groupId>
   <artifactId>java-spiffe-provider</artifactId>
-  <version>0.9.0</version>
+  <version>0.10.0</version>
 </dependency>
 ```
 The `java-spiffe-provider` component imports the `java-spiffe-core` component.
@@ -47,7 +47,7 @@ To just import the `java-spiffe-core` component:
 <dependency>
   <groupId>io.spiffe</groupId>
   <artifactId>java-spiffe-core</artifactId>
-  <version>0.9.0</version>
+  <version>0.10.0</version>
 </dependency>
 ```
 
@@ -55,12 +55,12 @@ Using Gradle:
 
 Import `java-spiffe-provider`:
 ```gradle
-implementation group: 'io.spiffe', name: 'java-spiffe-provider', version: '0.9.0'
+implementation group: 'io.spiffe', name: 'java-spiffe-provider', version: '0.10.0'
 ```
 
 Import `java-spiffe-core`:
 ```gradle
-implementation group: 'io.spiffe', name: 'java-spiffe-core', version: '0.9.0'
+implementation group: 'io.spiffe', name: 'java-spiffe-core', version: '0.10.0'
 ```
 
 ### Bill of Materials (BOM)
@@ -78,7 +78,7 @@ Import the BOM in the `dependencyManagement` section of the `pom.xml`:
     <dependency>
       <groupId>io.spiffe</groupId>
       <artifactId>java-spiffe-bom</artifactId>
-      <version>0.9.0</version>
+      <version>0.10.0</version>
       <type>pom</type>
       <scope>import</scope>
     </dependency>
@@ -95,7 +95,7 @@ Import the BOM in the `dependencyManagement` section of the `pom.xml`:
 
 Using Gradle:
 ```gradle
-implementation platform('io.spiffe:java-spiffe-bom:0.9.0')
+implementation platform('io.spiffe:java-spiffe-bom:0.10.0')
 implementation 'io.spiffe:java-spiffe-provider'
 ```
 
@@ -107,14 +107,14 @@ service registration. Core discovers the transport through `ServiceLoader`.
 
 | Platform      | Runtime artifact                           |
 |---------------|--------------------------------------------|
-| Linux         | `io.spiffe:grpc-netty-linux:0.9.0`         |
-| macOS x86_64  | `io.spiffe:grpc-netty-macos:0.9.0`         |
-| macOS aarch64 | `io.spiffe:grpc-netty-macos-aarch64:0.9.0` |
+| Linux         | `io.spiffe:grpc-netty-linux:0.10.0`         |
+| macOS x86_64  | `io.spiffe:grpc-netty-macos:0.10.0`         |
+| macOS aarch64 | `io.spiffe:grpc-netty-macos-aarch64:0.10.0` |
 
 For example, on Linux with Gradle:
 
 ```gradle
-runtimeOnly 'io.spiffe:grpc-netty-linux:0.9.0'
+runtimeOnly 'io.spiffe:grpc-netty-linux:0.10.0'
 ```
 
 Applications building their own shaded JAR must preserve and merge
@@ -142,14 +142,14 @@ In case run on a osx-x86 architecture, add to your `pom.xml`:
 <dependency>
   <groupId>io.spiffe</groupId>
   <artifactId>grpc-netty-macos</artifactId>
-  <version>0.9.0</version>
+  <version>0.10.0</version>
   <scope>runtime</scope>
 </dependency>
 ```
 
 Using Gradle:
 ```gradle
-runtimeOnly group: 'io.spiffe', name: 'grpc-netty-macos', version: '0.9.0'
+runtimeOnly group: 'io.spiffe', name: 'grpc-netty-macos', version: '0.10.0'
 ```
 
 #### Aarch64 (M1) Architecture
@@ -161,7 +161,7 @@ If you are running the aarch64 architecture (M1 CPUs), add to your `pom.xml`:
 <dependency>
   <groupId>io.spiffe</groupId>
   <artifactId>grpc-netty-macos-aarch64</artifactId>
-  <version>0.9.0</version>
+  <version>0.10.0</version>
   <scope>runtime</scope>
 </dependency>
 ```
@@ -169,7 +169,7 @@ If you are running the aarch64 architecture (M1 CPUs), add to your `pom.xml`:
 Using Gradle:
 
 ```gradle
-runtimeOnly group: 'io.spiffe', name: 'grpc-netty-macos-aarch64', version: '0.9.0'
+runtimeOnly group: 'io.spiffe', name: 'grpc-netty-macos-aarch64', version: '0.10.0'
 ```
 
 *Caveat: not all OpenJDK distributions are aarch64 native, make sure your JDK is also running
@@ -182,7 +182,7 @@ The `java-spiffe-helper` module manages X.509 SVIDs and Bundles in Java Keystore
 
 ### Docker Image
 
-Pull the `java-spiffe-helper` image from `ghcr.io/spiffe/java-spiffe-helper:0.9.0`.
+Pull the `java-spiffe-helper` image from `ghcr.io/spiffe/java-spiffe-helper:0.10.0`.
 
 For more details, see [java-spiffe-helper/README.md](java-spiffe-helper/README.md).
 

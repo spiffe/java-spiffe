@@ -5,7 +5,7 @@ creating `SSLContext` that are backed by the Workload API.
 
 Before upgrading from 0.8.17, review the [0.9.0 upgrade instructions](../CHANGELOG.md#upgrade-considerations), especially the stricter TLS peer
 validation and the order in which `SpiffeIdVerifier` is called. Before upgrading from 0.9.0, review the
-[unreleased breaking changes](../CHANGELOG.md#unreleased): SSL contexts now
+[0.10.0 breaking changes](../CHANGELOG.md#breaking-changes): SSL contexts now
 [validate the peer on resumed sessions](#validate-the-peer-on-resumed-sessions) by default.
 
 ## Create an SSL Context backed by the Workload API
