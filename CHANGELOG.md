@@ -6,6 +6,12 @@
 
 * Keep `watchX509Context`, `watchX509Bundles` and `watchJwtBundles` active when an update fails conversion with an unchecked exception, for example an X.509-SVID whose key algorithm is neither RSA nor EC. The update is now reported to `onError` with the watch's checked exception, like other rejected updates, instead of ending the watch with a `Cancelling` error.
 
+### Documentation
+
+* Add a [gRPC mTLS guide](docs/grpc-mtls-guide.md): a server and client that authorize exact SPIFFE IDs and validate the peer on resumed sessions, how SVID rotation reaches open connections, and how to test without SPIRE.
+* Document that `java-spiffe-provider` brings in only the Linux transport, `grpc-netty-linux`, at runtime, how to add the macOS one, and the errors when the running platform's module is missing.
+* Remove the provider README's `GrpcSslContexts` gRPC examples, which don't validate the peer on resumed sessions. Its gRPC section now shows only the setup that does, and links to the gRPC mTLS guide. Documentation only: no runtime or API behavior changes.
+
 ## [0.10.0] - 2026-12-11
 
 ### Security

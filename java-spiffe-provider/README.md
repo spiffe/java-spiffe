@@ -8,6 +8,15 @@ validation and the order in which `SpiffeIdVerifier` is called. Before upgrading
 [0.10.0 breaking changes](../CHANGELOG.md#breaking-changes): SSL contexts now
 [validate the peer on resumed sessions](#validate-the-peer-on-resumed-sessions) by default.
 
+## Dependencies
+
+`java-spiffe-provider` depends on `java-spiffe-core` and brings in the Workload API transport for Linux,
+`grpc-netty-linux`, at runtime. To run on macOS, add the macOS transport module, as described in
+[Native transport modules](../README.md#native-transport-modules).
+
+For a complete gRPC example, including tests that run without SPIRE, see the
+[gRPC mTLS guide](../docs/grpc-mtls-guide.md).
+
 ## Create an SSL Context backed by the Workload API
 
 To create an `javax.net.ssl.SSLContext` that is backed by the Workload API through a `X509Source`, having the environment variable
@@ -108,8 +117,8 @@ account named `backend`, in any namespace, when the `example.org` trust domain i
 
 A `spiffeIdVerifier` cannot be combined with `acceptedSpiffeIdsSupplier` or `acceptAnySpiffeId`: `getSslContext`
 throws an `IllegalArgumentException` if the options configure either of them together with a verifier. A
-`SpiffeTrustManager` can also be created directly with a `SpiffeIdVerifier`, see
-[Configure it programmatically](#configure-it-programmatically).
+`SpiffeTrustManager` can also be created directly with a `SpiffeIdVerifier`, but an `SSLContext` built from it
+doesn't [validate the peer on resumed sessions](#validate-the-peer-on-resumed-sessions).
 
 ### Validate the peer on resumed sessions
 
@@ -202,10 +211,11 @@ With re-validation, which is the default:
   `SSLEngine` contract asks, call `wrap` again after the failure and send what it produces, as Netty does, or the
   alert is never sent and the client keeps the session. Other rejections only close the connection.
 * With SunJSSE, a client drops cached sessions negotiated with a certificate other than its current SVID as soon as a
-  connection resumes one. After a rotation, the next connection still resumes with the old SVID, and the server
-  accepts it while that SVID is valid (once it has expired, the resumption is rejected instead). That connection
-  drops the session, and the one after presents the new SVID in a full handshake. A server cannot make a client drop
-  a session ticket: a client that kept resuming with an expired SVID would be rejected on every attempt.
+  connection resumes one. After a rotation, the next connection can still resume with the old SVID, and the server
+  accepts it while that SVID is valid (once it has expired, the resumption is rejected instead). If it resumes,
+  that connection drops the session, and the one after presents the new SVID in a full handshake. A server cannot
+  make a client drop a session ticket: a client that kept resuming with an expired SVID would be rejected on every
+  attempt.
   Dropping a session also removes the cached entry for its server's host and port, which can hold a session already
   negotiated with the new SVID, so a rotation can cost one more full handshake. A connection looks for outdated
   sessions in the cache after its handshake. A socket looks once more when its first read returns; an engine looks on
@@ -248,12 +258,15 @@ directly with `SpiffeKeyManagerFactory`, `SpiffeTrustManagerFactory`, `SpiffeKey
 not validate the peer on resumed sessions. This includes
 [the Java Security architecture setup](#plug-java-spiffe-provider-into-java-security-architecture), such as the
 [Tomcat connector](#configure-a-tomcat-connector), and
-[gRPC SSL contexts](#with-key-and-trust-managers-and-grpcsslcontexts) built from key and trust managers, with either of
+gRPC SSL contexts built from key and trust managers, with either of
 Netty's TLS providers. For gRPC, use a [`JdkSslContext` around a factory context](#create-mtls-grpc-server-and-client).
 
 A session timeout set through `SSLSessionContext.setSessionTimeout` is not an equivalent control. In tests with
 SunJSSE on JDK 17, 21 and 25, a server's timeout did not limit how long a client could keep resuming with session
 tickets.
+
+To test this behavior, see [Test resumed sessions](../docs/grpc-mtls-guide.md#advanced-test-resumed-sessions) in the
+gRPC mTLS guide.
 
 ## Plug Java SPIFFE Provider into Java Security architecture
 
@@ -427,118 +440,20 @@ A Tomcat TLS connector that uses the `Spiffe` KeyStore can be configured as foll
             clientAuth="true" sslProtocol="TLS"/>
 ```
 
-### Create mTLS GRPC server and client
+### Create mTLS gRPC server and client
 
-gRPC on Netty validates the peer on resumed sessions when its `SslContext` is a Netty `JdkSslContext` built from a
-context of `SpiffeSslContextFactory`. TLS then runs on the JDK's provider, with ALPN for `h2`:
+For gRPC on Netty, build each side's `SslContext` as a Netty `JdkSslContext` around a context from
+`SpiffeSslContextFactory`, and authorize the peer's exact SPIFFE ID with `SpiffeIdVerifier.acceptId`. This is the only
+gRPC setup that java-spiffe supports for [validating the peer on resumed sessions](#validate-the-peer-on-resumed-sessions).
+The [gRPC mTLS guide](../docs/grpc-mtls-guide.md) has the complete server and client, with the dependencies, shutdown,
+SVID rotation and tests that run without SPIRE.
+[`RealTlsClientsIntegrationTest`](src/integrationTest/java/io/spiffe/provider/RealTlsClientsIntegrationTest.java) runs
+this setup against SPIRE.
 
-```
-    X509Source x509Source = DefaultX509Source.newSource();
-    SSLContext serverContext = SpiffeSslContextFactory.getSslContext(SslContextOptions.builder()
-            .x509Source(x509Source)
-            .acceptedSpiffeIdsSupplier(() -> SpiffeIdUtils.toSetOfSpiffeIds("spiffe://example.org/workload-client"))
-            .build());
-
-    ApplicationProtocolConfig alpn = new ApplicationProtocolConfig(ApplicationProtocolConfig.Protocol.ALPN,
-            ApplicationProtocolConfig.SelectorFailureBehavior.NO_ADVERTISE,
-            ApplicationProtocolConfig.SelectedListenerFailureBehavior.ACCEPT, ApplicationProtocolNames.HTTP_2);
-
-    Server server = NettyServerBuilder.forPort(9000)
-            .addService(new GreetingServiceImpl())
-            .sslContext(new JdkSslContext(serverContext, false, null, IdentityCipherSuiteFilter.INSTANCE, alpn,
-                    ClientAuth.REQUIRE, null, false))
-            .build();
-```
-
-The client does the same with a context that accepts the server's SPIFFE ID:
-
-```
-    ManagedChannel channel = NettyChannelBuilder.forAddress("localhost", 9000)
-            .sslContext(new JdkSslContext(clientContext, true, null, IdentityCipherSuiteFilter.INSTANCE, alpn,
-                    ClientAuth.NONE, null, false))
-            .build();
-```
-
-[`RealTlsClientsIntegrationTest`](src/integrationTest/java/io/spiffe/provider/RealTlsClientsIntegrationTest.java)
-runs this setup against SPIRE.
-
-#### With key and trust managers and `GrpcSslContexts`
-
-> Resumed TLS sessions are not validated again in these examples, with either of Netty's TLS providers (the default,
-> OpenSSL, or the JDK's). See [Validate the peer on resumed sessions](#validate-the-peer-on-resumed-sessions).
-
-Prerequisite: Having the SPIFFE Provider configured through the `java.security`, or
-[installed programmatically](#install-the-provider-programmatically).
-
-A `GRPC Server` using an SSL context backed by the Workload API:
-
-```
-    KeyManagerFactory keyManagerFactory = KeyManagerFactory.getInstance(SpiffeProviderConstants.ALGORITHM);
-    TrustManagerFactory trustManagerFactory = TrustManagerFactory.getInstance(SpiffeProviderConstants.ALGORITHM);
-
-    SslContextBuilder sslContextBuilder =
-            SslContextBuilder
-                    .forServer(keyManagerFactory)
-                    .trustManager(trustManagerFactory);
-
-    Server server = NettyServerBuilder.forPort(9000)
-            .sslContext(GrpcSslContexts.configure(sslContextBuilder)
-                    .clientAuth(ClientAuth.REQUIRE)
-                    .build())
-            .build();
-
-    server.start();
-```
-
-#### Configure it programmatically:
-
-The `SpiffeKeyManager` and `SpiffeTrustManager` can be created without resorting to factories, providing the constructors
-with a [X509Source instance](../java-spiffe-core/README.md#x509-source).
-
-```
-    // create a new X.509 source using the default socket endpoint address
-    X509Source x509Source = DefaultX509Source.newSource();
-
-    // KeyManager gets the X.509 cert and private key from the X.509 SVID source
-    KeyManager keyManager = new SpiffeKeyManager(x509Source);
-
-    // TrustManager gets the X509Source and the supplier of the Set of accepted SPIFFE IDs.
-    TrustManager trustManager = new SpiffeTrustManager(x509Source, () -> SpiffeIdUtils.toSetOfSpiffeIds("spiffe://example.org/workload-client"));
-
-    SslContextBuilder sslContextBuilder =
-            SslContextBuilder
-            .forServer(keyManager)
-            .trustManager(trustManager);
-
-    Server server = NettyServerBuilder.forPort(9000)
-            .addService(new GreetingServiceImpl())
-            .sslContext(GrpcSslContexts.configure(sslContextBuilder)
-                    .clientAuth(ClientAuth.REQUIRE)
-                    .build())
-            .build();
-``` 
-
-For the client, a `ManagedChannel` would be created using the `SpiffeKeyManager` and `SpiffeTrustManager` for configuring 
-the GRPC SSL context, analogous to the config for the Server:
-
-``` 
-    X509Source x509Source = DefaultX509Source.newSource();
-
-    KeyManager keyManager = new SpiffeKeyManager(x509Source);
-
-    Supplier<Set<SpiffeId>> acceptedSpiffeIds = () -> SpiffeIdUtils.toSetOfSpiffeIds("spiffe://example.org/workload-server");
-    TrustManager trustManager = new SpiffeTrustManager(x509Source, acceptedSpiffeIds);
-
-    SslContextBuilder sslContextBuilder = SslContextBuilder
-            .forClient()
-            .trustManager(trustManager)
-            .keyManager(keyManager)
-            .clientAuth(ClientAuth.REQUIRE);
-    
-    ManagedChannel channel = NettyChannelBuilder.forAddress("localhost", 9000)
-            .sslContext(GrpcSslContexts.configure(sslContextBuilder).build())
-            .build();
-```
+A gRPC context built with `GrpcSslContexts` from `SpiffeKeyManager` and `SpiffeTrustManager`, or from their factories,
+doesn't validate the peer on resumed sessions, with either of Netty's TLS providers. If yours is built that way, move to
+the setup in the [gRPC mTLS guide](../docs/grpc-mtls-guide.md); see
+[Validate the peer on resumed sessions](#validate-the-peer-on-resumed-sessions) for what the setups check.
 
 ### Secure Socket Example:
 See [HttpsServer example](src/test/java/io/spiffe/provider/examples/mtls/HttpsServer.java).

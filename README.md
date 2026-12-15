@@ -117,6 +117,39 @@ For example, on Linux with Gradle:
 runtimeOnly 'io.spiffe:grpc-netty-linux:0.10.0'
 ```
 
+The published `java-spiffe-provider` declares only `grpc-netty-linux`, as a runtime dependency. To run on macOS, add
+the module for your architecture. You don't need to exclude the Linux one: core uses the first transport whose
+platform check passes, so the same build runs on Linux and on macOS.
+
+Without a module for the running platform, what `DefaultX509Source.newSource` throws depends on the classpath and the
+endpoint:
+* With no transport module at all, for example `java-spiffe-core` alone: `IllegalStateException: No gRPC channel
+  provider found on the classpath. Add one of the io.spiffe:grpc-netty-linux, io.spiffe:grpc-netty-macos or
+  io.spiffe:grpc-netty-macos-aarch64 modules as a runtime dependency.`
+* With only another platform's module, for example `grpc-netty-linux` on macOS: a `unix:` endpoint fails with
+  `IllegalStateException: Operating System is not supported.` A `tcp:` endpoint doesn't use the platform's native
+  socket support, so it isn't affected.
+
+On macOS aarch64 (Apple silicon), with Maven:
+
+```xml
+<dependency>
+  <groupId>io.spiffe</groupId>
+  <artifactId>grpc-netty-macos-aarch64</artifactId>
+  <version>0.10.0</version>
+  <scope>runtime</scope>
+</dependency>
+```
+
+With Gradle:
+
+```gradle
+runtimeOnly 'io.spiffe:grpc-netty-macos-aarch64:0.10.0'
+```
+
+On macOS x86_64, use `grpc-netty-macos` instead. Not all OpenJDK distributions are aarch64 native: make sure your JDK
+also runs natively.
+
 Applications building their own shaded JAR must preserve and merge
 `META-INF/services/io.spiffe.workloadapi.internal.GrpcChannelProvider` registrations. For Gradle Shadow, configure
 `mergeServiceFiles()`.
@@ -130,51 +163,6 @@ register the class in `META-INF/services/io.spiffe.workloadapi.internal.GrpcChan
 `grpc-netty-*` module. Core uses the first provider whose `isSupported()` returns true, and otherwise the first one
 that loads, so register only one provider: `java-spiffe-provider` brings in `grpc-netty-linux` at runtime, so exclude
 it when you register your own.
-
-### MacOS Support
-
-#### x86 Architecture
-
-In case run on a osx-x86 architecture, add to your `pom.xml`:
-
-```xml
-
-<dependency>
-  <groupId>io.spiffe</groupId>
-  <artifactId>grpc-netty-macos</artifactId>
-  <version>0.10.0</version>
-  <scope>runtime</scope>
-</dependency>
-```
-
-Using Gradle:
-```gradle
-runtimeOnly group: 'io.spiffe', name: 'grpc-netty-macos', version: '0.10.0'
-```
-
-#### Aarch64 (M1) Architecture
-
-If you are running the aarch64 architecture (M1 CPUs), add to your `pom.xml`:
-
-```xml
-
-<dependency>
-  <groupId>io.spiffe</groupId>
-  <artifactId>grpc-netty-macos-aarch64</artifactId>
-  <version>0.10.0</version>
-  <scope>runtime</scope>
-</dependency>
-```
-
-Using Gradle:
-
-```gradle
-runtimeOnly group: 'io.spiffe', name: 'grpc-netty-macos-aarch64', version: '0.10.0'
-```
-
-*Caveat: not all OpenJDK distributions are aarch64 native, make sure your JDK is also running
-natively*
-
 
 ## Java SPIFFE Helper
 
