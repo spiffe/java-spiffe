@@ -48,15 +48,19 @@ final class StreamObservers {
 
             @Override
             public void onNext(final Workload.X509SVIDResponse value) {
+                // Any exception from conversion rejects the update. The watcher is called outside the try block, so an
+                // exception that it throws still ends the watch.
+                final X509Context x509Context;
                 try {
-                    final X509Context x509Context = GrpcConversionUtils.toX509Context(value);
-                    watcher.onUpdate(x509Context);
-                    updateDelivered = true;
-                    permissionDeniedReported = false;
-                    retryHandler.reset();
-                } catch (X509ContextException e) {
+                    x509Context = GrpcConversionUtils.toX509Context(value);
+                } catch (X509ContextException | RuntimeException e) {
                     watcher.onError(new X509ContextException("Error processing X.509 Context update", e));
+                    return;
                 }
+                watcher.onUpdate(x509Context);
+                updateDelivered = true;
+                permissionDeniedReported = false;
+                retryHandler.reset();
             }
 
             @Override
@@ -114,15 +118,19 @@ final class StreamObservers {
 
             @Override
             public void onNext(final Workload.X509BundlesResponse value) {
+                // Any exception from conversion rejects the update. The watcher is called outside the try block, so an
+                // exception that it throws still ends the watch.
+                final X509BundleSet x509BundleSet;
                 try {
-                    final X509BundleSet x509Context = GrpcConversionUtils.toX509BundleSet(value);
-                    watcher.onUpdate(x509Context);
-                    updateDelivered = true;
-                    permissionDeniedReported = false;
-                    retryHandler.reset();
-                } catch (X509BundleException e) {
+                    x509BundleSet = GrpcConversionUtils.toX509BundleSet(value);
+                } catch (X509BundleException | RuntimeException e) {
                     watcher.onError(new X509BundleException("Error processing X.509 bundles update", e));
+                    return;
                 }
+                watcher.onUpdate(x509BundleSet);
+                updateDelivered = true;
+                permissionDeniedReported = false;
+                retryHandler.reset();
             }
 
             @Override
@@ -179,15 +187,19 @@ final class StreamObservers {
 
             @Override
             public void onNext(final Workload.JWTBundlesResponse value) {
+                // Any exception from conversion rejects the update. The watcher is called outside the try block, so an
+                // exception that it throws still ends the watch.
+                final JwtBundleSet jwtBundleSet;
                 try {
-                    final JwtBundleSet jwtBundleSet = GrpcConversionUtils.toJwtBundleSet(value);
-                    watcher.onUpdate(jwtBundleSet);
-                    updateDelivered = true;
-                    permissionDeniedReported = false;
-                    retryHandler.reset();
-                } catch (JwtBundleException e) {
+                    jwtBundleSet = GrpcConversionUtils.toJwtBundleSet(value);
+                } catch (JwtBundleException | RuntimeException e) {
                     watcher.onError(new JwtBundleException("Error processing JWT bundles update", e));
+                    return;
                 }
+                watcher.onUpdate(jwtBundleSet);
+                updateDelivered = true;
+                permissionDeniedReported = false;
+                retryHandler.reset();
             }
 
             @Override
