@@ -46,6 +46,12 @@ configure it is by providing an `X509SourceOptions` instance to the `newSource` 
 
 It allows to configure another SVID picker. By default, the first SVID is used. 
 
+### Testing without SPIRE
+
+`X509Source` is an interface with three methods (`getX509Svid()`, `getBundleForTrustDomain(TrustDomain)` and
+`close()`), so tests can use an in-memory implementation in place of `DefaultX509Source`. The
+[gRPC mTLS guide](../docs/grpc-mtls-guide.md#testing-without-spire) shows one, with a test CA.
+
 ### Configure a timeout for X509Source initialization 
 
 The `newSource()` method waits for the initial X.509 context. A zero initialization timeout means there is no
@@ -72,7 +78,8 @@ or with a System property, which is used when the options don't set an `initTime
 `-Dspiffe.newX509Source.timeout=PT30S`
 
 The System property is expressed in `ISO-8601` format. It is read once, when the `DefaultX509Source` class is
-loaded, so it has to be set before then, for example on the `java` command line.
+loaded, so it has to be set before then, for example on the `java` command line. A value that isn't an ISO-8601
+duration makes loading the class fail with `ExceptionInInitializerError`.
 
 If the X.509 context cannot be fetched before the timeout expires, `newSource` throws an `X509SourceException`.
 
