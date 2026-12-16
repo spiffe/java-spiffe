@@ -10,6 +10,8 @@ import io.spiffe.utils.CertAndKeyPair;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.MockitoAnnotations;
 
@@ -337,6 +339,20 @@ public class SpiffeTrustManagerTest {
         } catch (CertificateException e) {
             assertEquals("SPIFFE ID spiffe://example.org/test in X.509 certificate is not accepted", e.getMessage());
         }
+    }
+
+    // Certificate URI SANs are matched on the exact lowercase "spiffe://" prefix, unlike SpiffeId.parse, which accepts
+    // an uppercase or mixed-case ASCII scheme.
+    @ParameterizedTest
+    @ValueSource(strings = {"SPIFFE", "Spiffe"})
+    void checkTrusted_leafCertificateWithNonLowercaseSchemeInUriSan_throwsCertificateException(String scheme) throws Exception {
+        PeerChain peerChain = createPeerChain((subject, issuerSubject, spiffeId, issuer) ->
+                createCertificate(subject, issuerSubject, spiffeId.replace("spiffe://", scheme + "://"), issuer, false));
+
+        assertPeerChainRejected(
+                peerChain,
+                "Certificate does not contain SPIFFE ID in the URI SAN"
+        );
     }
 
     @Test
