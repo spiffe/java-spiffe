@@ -11,6 +11,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.platform.commons.util.StringUtils;
 
 import java.io.ByteArrayInputStream;
@@ -391,6 +392,26 @@ class X509SvidTest {
         );
 
         assertEquals("Leaf certificate must contain exactly one URI SAN", exception.getMessage());
+    }
+
+    // Certificate URI SANs are matched on the exact lowercase "spiffe://" prefix, unlike SpiffeId.parse, which accepts
+    // an uppercase or mixed-case ASCII scheme.
+    @ParameterizedTest
+    @ValueSource(strings = {"SPIFFE", "Spiffe"})
+    void parseRaw_leafWithNonLowercaseSchemeInUriSan_isRejected(String scheme) throws Exception {
+        CertAndKeyPair rootCa = createRootCA("C = US, O = SPIFFE", "spiffe://example.org");
+        CertAndKeyPair leaf = createCertificate("C = US, O = SPIRE", "C = US, O = SPIFFE",
+                scheme + "://example.org/workload", rootCa, false);
+
+        byte[] certBytes = leaf.getCertificate().getEncoded();
+        byte[] keyBytes = leaf.getKeyPair().getPrivate().getEncoded();
+
+        X509SvidException exception = assertThrows(
+                X509SvidException.class,
+                () -> X509Svid.parseRaw(certBytes, keyBytes)
+        );
+
+        assertEquals("Certificate does not contain SPIFFE ID in the URI SAN", exception.getMessage());
     }
 
     static Stream<Arguments> provideMarshalScenarios() {

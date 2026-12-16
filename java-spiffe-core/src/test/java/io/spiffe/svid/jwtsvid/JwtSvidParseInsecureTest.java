@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.lang.reflect.Constructor;
 import java.lang.reflect.InvocationTargetException;
@@ -24,6 +25,7 @@ import java.util.function.Supplier;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.fail;
 
@@ -130,6 +132,34 @@ class JwtSvidParseInsecureTest {
         assertEquals(issuedAt, jwtSvid.getIssuedAt());
         jwtSvid.getIssuedAt().setTime(0);
         assertEquals(issuedAt, jwtSvid.getIssuedAt());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"SPIFFE", "Spiffe", "sPiFfE"})
+    void parseInsecure_subjectWithAsciiUppercaseOrMixedCaseScheme_isAccepted(String scheme) throws Exception {
+        KeyPair key1 = TestUtils.generateECKeyPair(Curve.P_521);
+        Set<String> audience = Collections.singleton("audience");
+        Date expiration = new Date(System.currentTimeMillis() + 3600000);
+        String token = TestUtils.generateToken(
+                TestUtils.buildJWTClaimSet(audience, scheme + "://test.domain/host", expiration), key1, "authority1");
+
+        JwtSvid jwtSvid = JwtSvid.parseInsecure(token, audience);
+
+        assertEquals(SpiffeId.parse("spiffe://test.domain/host"), jwtSvid.getSpiffeId());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"\u017Fpiffe", "sp\u0130ffe", "sp\u0131ffe", "\u017FP\u0130FFE"})
+    void parseInsecure_subjectWithNonAsciiLookAlikeScheme_throwsJwtSvidException(String scheme) {
+        KeyPair key1 = TestUtils.generateECKeyPair(Curve.P_521);
+        Set<String> audience = Collections.singleton("audience");
+        Date expiration = new Date(System.currentTimeMillis() + 3600000);
+        String subject = scheme + "://test.domain/host";
+        String token = TestUtils.generateToken(TestUtils.buildJWTClaimSet(audience, subject, expiration), key1, "authority1");
+
+        JwtSvidException e = assertThrows(JwtSvidException.class, () -> JwtSvid.parseInsecure(token, audience));
+
+        assertEquals("Subject " + subject + " cannot be parsed as a SPIFFE ID", e.getMessage());
     }
 
     static Stream<Arguments> provideSuccessScenarios() {

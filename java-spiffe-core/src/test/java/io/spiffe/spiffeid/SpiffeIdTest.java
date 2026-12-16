@@ -280,6 +280,56 @@ class SpiffeIdTest {
         assertEquals(lowercase.hashCode(), uppercaseBoth.hashCode());
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"SPIFFE", "Spiffe", "sPiFfE"})
+    void parseAsciiUppercaseOrMixedCaseScheme_isAccepted(String scheme) {
+        SpiffeId spiffeId = SpiffeId.parse(scheme + "://example.org/x");
+
+        assertEquals(SpiffeId.parse("spiffe://example.org/x"), spiffeId);
+        assertEquals("spiffe://example.org/x", spiffeId.toString());
+    }
+
+    @ParameterizedTest
+    @MethodSource("provideNonAsciiLookAlikeSchemes")
+    void parseNonAsciiLookAlikeScheme_throwsInvalidSpiffeIdException(String scheme) {
+        InvalidSpiffeIdException e = assertThrows(InvalidSpiffeIdException.class,
+                () -> SpiffeId.parse(scheme + "://example.org/x"));
+        assertEquals("Scheme is missing or invalid", e.getMessage());
+    }
+
+    @Test
+    void parseScheme_turkishDefaultLocale_foldsOnlyAsciiLetters() {
+        Locale defaultLocale = Locale.getDefault();
+        Locale.setDefault(Locale.forLanguageTag("tr-TR"));
+        try {
+            assertEquals(SpiffeId.parse("spiffe://example.org/x"), SpiffeId.parse("SPIFFE://example.org/x"));
+            assertThrows(InvalidSpiffeIdException.class, () -> SpiffeId.parse("sp\u0130ffe://example.org/x"));
+            assertThrows(InvalidSpiffeIdException.class, () -> SpiffeId.parse("SP\u0131FFE://example.org/x"));
+        } finally {
+            Locale.setDefault(defaultLocale);
+        }
+    }
+
+    // Schemes that look like 'spiffe' but contain non-ASCII characters. Only ASCII letters fold, so none of them is
+    // the 'spiffe' scheme, even where Unicode case mapping turns a character into an ASCII letter.
+    static Stream<String> provideNonAsciiLookAlikeSchemes() {
+        return Stream.of(
+                // LATIN SMALL LETTER LONG S, uppercases to 'S'
+                "\u017Fpiffe",
+                "\u017FPIFFE",
+                // LATIN CAPITAL LETTER I WITH DOT ABOVE, lowercases to 'i'
+                "sp\u0130ffe",
+                "SP\u0130FFE",
+                // LATIN SMALL LETTER DOTLESS I, uppercases to 'I'
+                "sp\u0131ffe",
+                "\u017Fp\u0130ffe",
+                // FULLWIDTH LATIN SMALL LETTER S
+                "\uFF53piffe",
+                // CYRILLIC SMALL LETTER DZE
+                "\u0455piffe"
+        );
+    }
+
     @Test
     void parseMixedCaseTrustDomain_turkishDefaultLocale_normalizesToAsciiLowercase() {
         Locale defaultLocale = Locale.getDefault();

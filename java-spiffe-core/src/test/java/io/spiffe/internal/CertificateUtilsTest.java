@@ -6,6 +6,8 @@ import io.spiffe.spiffeid.TrustDomain;
 import io.spiffe.utils.CertAndKeyPair;
 import io.spiffe.utils.TestUtils;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
 import java.net.URISyntaxException;
@@ -210,6 +212,21 @@ public class CertificateUtilsTest {
 
         assertEquals("Certificate contains invalid SPIFFE ID in the URI SAN", exception.getMessage());
         assertInstanceOf(RuntimeException.class, exception.getCause());
+    }
+
+    // URI SANs are matched on the exact lowercase "spiffe://" prefix, so an uppercase or mixed-case ASCII scheme and a
+    // non-ASCII look-alike scheme are never taken as a SPIFFE ID. This differs from SpiffeId.parse, which accepts an
+    // uppercase or mixed-case ASCII scheme.
+    @ParameterizedTest
+    @ValueSource(strings = {"SPIFFE", "Spiffe", "sPiFfE", "\u017Fpiffe", "sp\u0130ffe", "sp\u0131ffe"})
+    void testGetSpiffeId_certWithNonLowercaseSchemeInUriSan_throwsCertificateException(String scheme) {
+        X509Certificate certificate = new CertificateWithSubjectAlternativeNames(Collections.singletonList(
+                Arrays.asList(6, scheme + "://domain.test/workload")
+        ));
+
+        CertificateException exception = assertThrows(CertificateException.class, () -> CertificateUtils.getSpiffeId(certificate));
+
+        assertEquals("Certificate does not contain SPIFFE ID in the URI SAN", exception.getMessage());
     }
 
     @Test

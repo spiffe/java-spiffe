@@ -5,6 +5,7 @@
 ### Fixed
 
 * Keep `watchX509Context`, `watchX509Bundles` and `watchJwtBundles` active when an update fails conversion with an unchecked exception, for example an X.509-SVID whose key algorithm is neither RSA nor EC. The update is now reported to `onError` with the watch's checked exception, like other rejected updates, instead of ending the watch with a `Cancelling` error.
+* `SpiffeId.parse` no longer accepts schemes that match `spiffe` only under Unicode case mapping, such as `ſpiffe` (U+017F) or `spİffe` (U+0130). This also applies to `TrustDomain.parse` and to JWT-SVID subjects. ASCII uppercase and mixed-case schemes are still accepted, and X.509-SVID URI SANs are unchanged.
 
 ### Documentation
 

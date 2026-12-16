@@ -77,6 +77,9 @@ public final class SpiffeId {
 
     /**
      * Parses a SPIFFE ID from a string (e.g. spiffe://example.org/test).
+     * <p>
+     * The scheme is matched case-insensitively, folding only the ASCII letters 'A' to 'Z', so 'SPIFFE://' is accepted
+     * and a scheme with any non-ASCII character is rejected.
      *
      * @param id a String representing a SPIFFE ID
      * @return A {@link SpiffeId}
@@ -93,8 +96,10 @@ public final class SpiffeId {
             throw new InvalidSpiffeIdException(WRONG_SCHEME);
         }
 
+        // The scheme is case-insensitive, but only ASCII letters fold: String#equalsIgnoreCase also matches
+        // non-ASCII characters whose case mapping is an ASCII letter (e.g. U+017F 'ſ' and 's').
         String scheme = id.substring(0, schemeSeparatorIndex);
-        if (!SPIFFE_SCHEME.equalsIgnoreCase(scheme)) {
+        if (!SPIFFE_SCHEME.equals(toLowerAscii(scheme))) {
             throw new InvalidSpiffeIdException(WRONG_SCHEME);
         }
 

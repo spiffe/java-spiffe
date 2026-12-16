@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.Locale;
 import java.util.stream.Stream;
@@ -151,6 +152,20 @@ class TrustDomainTest {
     void testParseFromSpiffeIdWithPath_mixedCaseSchemeAndTrustDomain_normalizesTrustDomain() {
         TrustDomain trustDomain = TrustDomain.parse("SpIfFe://ExAmPlE.OrG/foo");
         assertEquals("example.org", trustDomain.getName());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"SPIFFE", "Spiffe", "sPiFfE"})
+    void testParseFromSpiffeId_asciiUppercaseOrMixedCaseScheme_isAccepted(String scheme) {
+        assertEquals("example.org", TrustDomain.parse(scheme + "://example.org/x").getName());
+    }
+
+    @ParameterizedTest
+    @MethodSource("io.spiffe.spiffeid.SpiffeIdTest#provideNonAsciiLookAlikeSchemes")
+    void testParseFromSpiffeId_nonAsciiLookAlikeScheme_throwsInvalidScheme(String scheme) {
+        InvalidSpiffeIdException e = assertThrows(InvalidSpiffeIdException.class,
+                () -> TrustDomain.parse(scheme + "://example.org/x"));
+        assertEquals("Scheme is missing or invalid", e.getMessage());
     }
 
     @Test
