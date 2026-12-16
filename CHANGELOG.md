@@ -6,6 +6,8 @@
 
 * Keep `watchX509Context`, `watchX509Bundles` and `watchJwtBundles` active when an update fails conversion with an unchecked exception, for example an X.509-SVID whose key algorithm is neither RSA nor EC. The update is now reported to `onError` with the watch's checked exception, like other rejected updates, instead of ending the watch with a `Cancelling` error.
 * `SpiffeId.parse` no longer accepts schemes that match `spiffe` only under Unicode case mapping, such as `ſpiffe` (U+017F) or `spİffe` (U+0130). This also applies to `TrustDomain.parse` and to JWT-SVID subjects. ASCII uppercase and mixed-case schemes are still accepted, and X.509-SVID URI SANs are unchanged.
+* Close the stream and connection of every watch in `DefaultWorkloadApiClient.close()`, which sources call when they created their client. The transport could process a watch's cancellation after the client had shut down its executors, most likely under load or while other gRPC channels shut down, and the cancellation was then lost. Over `tcp:` the stream and connection stayed open until the JVM exited, accumulating in applications that recreate sources or clients. Over `tcp:` and `unix:`, the watcher never got its terminal `CANCELLED` error. `close()` now waits for the channel to terminate before it shuts down the executors. That normally takes a few milliseconds; after 5 seconds it shuts the channel down forcefully, and it returns within about 6 seconds even if the channel hasn't terminated by then.
+* Log the terminal error of a watch that ends after its source is closed at `FINE` instead of `SEVERE` in `DefaultX509Source`, `DefaultJwtSource` and `CachedJwtSource`, so a normal `close()` no longer logs a severe error.
 
 ### Documentation
 

@@ -221,22 +221,27 @@ public class DefaultJwtSource implements JwtSource {
      * The Workload API client is closed, dropping the connection to the Workload API, only if this source
      * created it, that is if no client was set in the options it was created with. A client supplied by the
      * caller is left open, along with the watch this source registered on it, and remains the caller's to
-     * close.
+     * close. Closing the client waits for its connection to close, within the bound documented on
+     * {@link DefaultWorkloadApiClient#close()}. Meanwhile, other source methods already throw, and calling
+     * {@code close()} again returns without waiting.
      */
     @Override
     public void close() {
-        if (!closed) {
-            synchronized (this) {
-                if (!closed) {
-                    if (ownsClient) {
-                        try {
-                            workloadApiClient.close();
-                        } catch (IOException e) {
-                            throw new RuntimeException(e);
-                        }
-                    }
-                    closed = true;
-                }
+        // Only the first call closes the client, and it does so without the lock, which the other methods take:
+        // closing the client can wait for its channel.
+        synchronized (this) {
+            if (closed) {
+                return;
+            }
+            // Marked closed before the client is closed, so that the watcher recognizes the terminal error of the
+            // watch that closing the client cancels.
+            closed = true;
+        }
+        if (ownsClient) {
+            try {
+                workloadApiClient.close();
+            } catch (IOException e) {
+                throw new RuntimeException(e);
             }
         }
     }
@@ -266,7 +271,11 @@ public class DefaultJwtSource implements JwtSource {
 
             @Override
             public void onError(final Throwable error) {
-                log.log(Level.SEVERE, "Error in JwtBundleSet watcher", error);
+                if (closed) {
+                    log.log(Level.FINE, "JwtBundleSet watch ended after the source was closed", error);
+                } else {
+                    log.log(Level.SEVERE, "Error in JwtBundleSet watcher", error);
+                }
                 // An error before the first update fails the initialization. After that, the current bundles
                 // are kept: throwing here would escape the gRPC stream observer and cancel the watch, so later
                 // bundle updates would never be applied.

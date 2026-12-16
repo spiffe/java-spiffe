@@ -21,6 +21,13 @@ sourceSets {
         compileClasspath += sourceSets.main.output + sourceSets.test.output
         runtimeClasspath += sourceSets.main.output + sourceSets.test.output
     }
+
+    // Tests that run the client over a real Netty transport. They register a test GrpcChannelProvider, so they
+    // have their own classpath and don't change the provider the unit tests get.
+    transportTest {
+        compileClasspath += sourceSets.main.output + sourceSets.test.output
+        runtimeClasspath += sourceSets.main.output + sourceSets.test.output
+    }
 }
 
 tasks.named('sourcesJar') {
@@ -31,6 +38,10 @@ configurations {
     integrationTestImplementation.extendsFrom(testImplementation)
     integrationTestRuntimeOnly.extendsFrom(testRuntimeOnly)
     integrationTestCompileOnly.extendsFrom(testCompileOnly)
+
+    transportTestImplementation.extendsFrom(testImplementation)
+    transportTestRuntimeOnly.extendsFrom(testRuntimeOnly)
+    transportTestCompileOnly.extendsFrom(testCompileOnly)
 
     protocTool
     grpcTool
@@ -45,6 +56,21 @@ tasks.register('integrationTest', Test) {
     classpath = sourceSets.integrationTest.runtimeClasspath
 
     shouldRunAfter(tasks.named('test'))
+}
+
+def transportTest = tasks.register('transportTest', Test) {
+    description = 'Runs the Workload API client tests that use a real Netty transport.'
+    group = 'verification'
+
+    useJUnitPlatform()
+    testClassesDirs = sourceSets.transportTest.output.classesDirs
+    classpath = sourceSets.transportTest.runtimeClasspath
+
+    shouldRunAfter(tasks.named('test'))
+}
+
+tasks.named('check') {
+    dependsOn(transportTest)
 }
 
 def protocExe = "com.google.protobuf:protoc:3.25.5:${osdetector.classifier}@exe"
@@ -67,7 +93,14 @@ dependencies {
         }
     } else {
         testRuntimeOnly(project('grpc-netty-linux'))
+        // grpc-netty-linux is shaded, so the transport tests bring the unshaded epoll natives themselves
+        transportTestRuntimeOnly "io.netty:netty-transport-native-epoll:${nettyVersion}:linux-x86_64"
+        transportTestRuntimeOnly "io.netty:netty-transport-native-epoll:${nettyVersion}:linux-aarch_64"
     }
+
+    transportTestImplementation "io.grpc:grpc-netty:${grpcVersion}"
+    transportTestImplementation "io.netty:netty-transport-classes-epoll:${nettyVersion}"
+    transportTestImplementation "io.netty:netty-transport-classes-kqueue:${nettyVersion}"
 
     implementation "io.grpc:grpc-protobuf:${grpcVersion}"
     implementation "io.grpc:grpc-stub:${grpcVersion}"

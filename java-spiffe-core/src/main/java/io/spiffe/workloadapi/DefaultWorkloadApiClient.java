@@ -1,6 +1,7 @@
 package io.spiffe.workloadapi;
 
 import io.grpc.Context;
+import io.grpc.ManagedChannel;
 import io.grpc.stub.StreamObserver;
 import io.spiffe.bundle.jwtbundle.JwtBundleSet;
 import io.spiffe.bundle.x509bundle.X509BundleSet;
@@ -27,6 +28,7 @@ import java.util.*;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -70,6 +72,10 @@ public final class DefaultWorkloadApiClient implements WorkloadApiClient {
 
     private static final Logger log =
             Logger.getLogger(DefaultWorkloadApiClient.class.getName());
+
+    // How long close() waits for the channel to terminate, then for a forced shutdown. Documented on close().
+    private static final long CLOSE_TIMEOUT_MILLIS = 5000;
+    private static final long FORCED_CLOSE_TIMEOUT_MILLIS = 1000;
 
     private final SpiffeWorkloadAPIStub workloadApiAsyncStub;
     private final SpiffeWorkloadAPIBlockingStub workloadApiBlockingStub;
@@ -385,46 +391,112 @@ public final class DefaultWorkloadApiClient implements WorkloadApiClient {
     }
 
     /**
-     * Closes this Workload API closing the underlying channel,
-     * cancelling the contexts and shutdown the executor service.
+     * Closes this client: cancels its watches and pending retries, shuts down the channel to the Workload API and
+     * then the executors, including executors supplied in the {@link ClientOptions}.
+     * <p>
+     * This method blocks until the channel has terminated, so that every stream and connection the client opened
+     * is closed when it returns. That normally takes a few milliseconds. If the channel hasn't terminated after
+     * 5 seconds, it is shut down forcefully, and this method waits up to 1 more second. It therefore returns within
+     * about 6 seconds.
+     * <p>
+     * If the channel still hasn't terminated after the forced wait, this method logs a warning, shuts down the
+     * executors and returns anyway. Streams and connections then stay open until the transport processes the
+     * forced shutdown, and a watch whose cancellation the transport hadn't processed may not report its terminal
+     * error.
+     * <p>
+     * The executors are shut down but not awaited: tasks already submitted to them, such as a watch's terminal
+     * callback, still run, and their threads end after this method returns.
+     * <p>
+     * Interrupting the calling thread, before or during the wait, doesn't end the wait early, and the thread's
+     * interrupt status is still set when this method returns.
+     * <p>
+     * This method can be called from a watcher callback. Calling it again, or while another thread is closing the
+     * client, has no effect and returns without waiting.
      */
     @Override
     public void close() {
         log.log(Level.FINE, "Closing WorkloadAPI client");
+        final List<Context.CancellableContext> contexts;
         synchronized (this) {
-            if (!closed) {
-                // Retries that are waiting for their delay are cancelled first, so that no
-                // watch reconnects while the client is closing. Only the client's own retries
-                // are cancelled. Other tasks of a supplied retry executor still run.
-                final List<RetryHandler> handlers;
-                synchronized (retryHandlers) {
-                    handlers = new ArrayList<>(retryHandlers);
-                    retryHandlers.clear();
-                }
-                for (RetryHandler handler : handlers) {
-                    handler.cancel();
-                }
+            if (closed) {
+                return;
+            }
+            closed = true;
 
-                final List<Context.CancellableContext> contexts;
-                synchronized (cancellableContexts) {
-                    contexts = new ArrayList<>(cancellableContexts);
-                    cancellableContexts.clear();
-                }
+            // Retries that are waiting for their delay are cancelled first, so that no
+            // watch reconnects while the client is closing. Only the client's own retries
+            // are cancelled. Other tasks of a supplied retry executor still run.
+            final List<RetryHandler> handlers;
+            synchronized (retryHandlers) {
+                handlers = new ArrayList<>(retryHandlers);
+                retryHandlers.clear();
+            }
+            for (RetryHandler handler : handlers) {
+                handler.cancel();
+            }
 
-                for (Context.CancellableContext context : contexts) {
-                    context.close();
-                }
-
-                if (managedChannel != null) {
-                    managedChannel.close();
-                }
-
-                retryExecutor.shutdown();
-                executorService.shutdown();
-                closed = true;
+            synchronized (cancellableContexts) {
+                contexts = new ArrayList<>(cancellableContexts);
+                cancellableContexts.clear();
             }
         }
+
+        // The rest runs without the lock, so that a callback or another thread calling the client while it waits for
+        // the channel fails fast instead of blocking. No watch can be added: the client is already marked closed.
+        for (Context.CancellableContext context : contexts) {
+            context.close();
+        }
+
+        // The cancellations only reach the transport when its event loop processes them, and the transport then
+        // hands the terminal callbacks to the executor. The executors are shut down only after the channel has
+        // terminated, or after the timeouts, so that the transport never finds the executor shut down. A rejected
+        // callback would stop it before it resets the stream, leaving the stream and connection open.
+        if (managedChannel != null) {
+            managedChannel.close();
+            awaitChannelTermination(managedChannel.getChannel());
+        }
+
+        retryExecutor.shutdown();
+        executorService.shutdown();
         log.log(Level.INFO, "WorkloadAPI client is closed");
+    }
+
+    private static void awaitChannelTermination(final ManagedChannel channel) {
+        if (awaitTermination(channel, CLOSE_TIMEOUT_MILLIS)) {
+            return;
+        }
+        log.log(Level.WARNING, "Workload API channel did not terminate within " + CLOSE_TIMEOUT_MILLIS
+                + " ms, shutting it down forcefully");
+        channel.shutdownNow();
+        if (!awaitTermination(channel, FORCED_CLOSE_TIMEOUT_MILLIS)) {
+            log.log(Level.WARNING, "Workload API channel did not terminate within " + FORCED_CLOSE_TIMEOUT_MILLIS
+                    + " ms of the forced shutdown");
+        }
+    }
+
+    // Waits for the channel to terminate, at most the given time even if the thread is interrupted, and preserves the
+    // interrupt status. The deadline is checked before each wait: awaitTermination throws at once while an interrupt
+    // is pending, whatever the timeout, so a thread interrupted again and again would otherwise never pass it.
+    private static boolean awaitTermination(final ManagedChannel channel, final long timeoutMillis) {
+        boolean interrupted = false;
+        try {
+            final long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis);
+            while (true) {
+                final long remaining = deadline - System.nanoTime();
+                if (remaining <= 0) {
+                    return channel.isTerminated();
+                }
+                try {
+                    return channel.awaitTermination(remaining, TimeUnit.NANOSECONDS);
+                } catch (InterruptedException e) {
+                    interrupted = true;
+                }
+            }
+        } finally {
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
     }
 
 
