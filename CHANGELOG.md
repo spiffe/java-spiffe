@@ -1,19 +1,23 @@
 # Changelog
 
-## [Unreleased]
+## [0.10.1] - 2026-12-17
 
 ### Fixed
 
-* Keep `watchX509Context`, `watchX509Bundles` and `watchJwtBundles` active when an update fails conversion with an unchecked exception, for example an X.509-SVID whose key algorithm is neither RSA nor EC. The update is now reported to `onError` with the watch's checked exception, like other rejected updates, instead of ending the watch with a `Cancelling` error.
-* `SpiffeId.parse` no longer accepts schemes that match `spiffe` only under Unicode case mapping, such as `ſpiffe` (U+017F) or `spİffe` (U+0130). This also applies to `TrustDomain.parse` and to JWT-SVID subjects. ASCII uppercase and mixed-case schemes are still accepted, and X.509-SVID URI SANs are unchanged.
-* Close the stream and connection of every watch in `DefaultWorkloadApiClient.close()`, which sources call when they created their client. The transport could process a watch's cancellation after the client had shut down its executors, most likely under load or while other gRPC channels shut down, and the cancellation was then lost. Over `tcp:` the stream and connection stayed open until the JVM exited, accumulating in applications that recreate sources or clients. Over `tcp:` and `unix:`, the watcher never got its terminal `CANCELLED` error. `close()` now waits for the channel to terminate before it shuts down the executors. That normally takes a few milliseconds; after 5 seconds it shuts the channel down forcefully, and it returns within about 6 seconds even if the channel hasn't terminated by then.
-* Log the terminal error of a watch that ends after its source is closed at `FINE` instead of `SEVERE` in `DefaultX509Source`, `DefaultJwtSource` and `CachedJwtSource`, so a normal `close()` no longer logs a severe error.
+* Keep `watchX509Context`, `watchX509Bundles` and `watchJwtBundles` active when an update fails conversion with an unchecked exception, for example an X.509-SVID whose key algorithm is neither RSA nor EC. The update is now reported to `onError` with the watch's checked exception, like other rejected updates, instead of ending the watch with a `Cancelling` error ([#555](https://github.com/spiffe/java-spiffe/pull/555)).
+* Reject schemes that match `spiffe` only under Unicode case mapping, such as `ſpiffe` (U+017F) or `spİffe` (U+0130), in `SpiffeId.parse`. This also applies to `TrustDomain.parse` and to JWT-SVID subjects. ASCII uppercase and mixed-case schemes are still accepted, and X.509-SVID URI SANs are unchanged ([#560](https://github.com/spiffe/java-spiffe/pull/560)).
+* Close the stream and connection of every watch in `DefaultWorkloadApiClient.close()`, which sources call when they created their client. The transport could process a watch's cancellation after the client had shut down its executors, most likely under load or while other gRPC channels shut down, and the cancellation was then lost. Over `tcp:` the stream and connection stayed open until the JVM exited, accumulating in applications that recreate sources or clients. Over `tcp:` and `unix:`, the watcher never got its terminal `CANCELLED` error. `close()` now waits for the channel to terminate before it shuts down the executors. That normally takes a few milliseconds; after 5 seconds it shuts the channel down forcefully, and it returns within about 6 seconds even if the channel hasn't terminated by then ([#561](https://github.com/spiffe/java-spiffe/pull/561)).
+* Log the terminal error of a watch that ends after its source is closed at `FINE` instead of `SEVERE` in `DefaultX509Source`, `DefaultJwtSource` and `CachedJwtSource`, so a normal `close()` no longer logs a severe error ([#561](https://github.com/spiffe/java-spiffe/pull/561)).
+
+### Dependencies and build
+
+* Update Nimbus JOSE JWT 10.11 → 10.11.1 ([#559](https://github.com/spiffe/java-spiffe/pull/559)).
 
 ### Documentation
 
-* Add a [gRPC mTLS guide](docs/grpc-mtls-guide.md): a server and client that authorize exact SPIFFE IDs and validate the peer on resumed sessions, how SVID rotation reaches open connections, and how to test without SPIRE.
-* Document that `java-spiffe-provider` brings in only the Linux transport, `grpc-netty-linux`, at runtime, how to add the macOS one, and the errors when the running platform's module is missing.
-* Remove the provider README's `GrpcSslContexts` gRPC examples, which don't validate the peer on resumed sessions. Its gRPC section now shows only the setup that does, and links to the gRPC mTLS guide. Documentation only: no runtime or API behavior changes.
+* Add a [gRPC mTLS guide](docs/grpc-mtls-guide.md): a server and client that authorize exact SPIFFE IDs and validate the peer on resumed sessions, how SVID rotation reaches open connections, and how to test without SPIRE ([#556](https://github.com/spiffe/java-spiffe/pull/556)).
+* Document that `java-spiffe-provider` brings in only the Linux transport, `grpc-netty-linux`, at runtime, how to add the macOS one, and the errors when the running platform's module is missing ([#556](https://github.com/spiffe/java-spiffe/pull/556)).
+* Remove the provider README's `GrpcSslContexts` gRPC examples, which don't validate the peer on resumed sessions. Its gRPC section now shows only the setup that does, and links to the gRPC mTLS guide. Documentation only: no runtime or API behavior changes ([#556](https://github.com/spiffe/java-spiffe/pull/556)).
 
 ## [0.10.0] - 2026-12-11
 
