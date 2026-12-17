@@ -19,6 +19,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -26,6 +27,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * On real SunJSSE: a {@link javax.net.ssl.HandshakeCompletedListener} of a server socket must not receive the
@@ -40,12 +42,17 @@ import static org.junit.jupiter.api.Assertions.assertNull;
  * <p>
  * The client is driven by hand on an {@link javax.net.ssl.SSLEngine}, so that it can choose the session each
  * renegotiation offers.
- * Instead of a fixed delay, the check of #0 is held until the server's read has completed #2 and waits for the check.
+ * Instead of a fixed delay, the check of #0 is held until the server's read has completed #2 and waits for the check,
+ * and the client starts #1 only once that check has read the session of #0. So that no other check can take the hold,
+ * the server has checked the first handshake of every connection before the policy narrows. The test inspects the
+ * listener's events once all four of Y's have been delivered.
  */
 class SocketListenerRenegotiationTest {
 
     private static final String PROTOCOL = "TLSv1.2";
     private static final int TIMEOUT_MILLIS = 10_000;
+    // The first handshake of Y and its three renegotiations.
+    private static final int EVENTS_OF_Y = 4;
 
     // One accepted connection of the server, which echoes every byte it reads.
     private static final class Connection {
@@ -53,6 +60,8 @@ class SocketListenerRenegotiationTest {
         final List<Integer> read = Collections.synchronizedList(new ArrayList<>());
         volatile Thread reader;
         volatile Throwable failure;
+        final CountDownLatch firstHandshakeChecked = new CountDownLatch(1);
+        final Semaphore delivered = new Semaphore(0);
     }
 
     @Test
@@ -67,6 +76,7 @@ class SocketListenerRenegotiationTest {
         AtomicBoolean narrowed = new AtomicBoolean();
         AtomicInteger badChecks = new AtomicInteger();
         AtomicBoolean holdNextCheck = new AtomicBoolean();
+        CountDownLatch checkOfZeroHasItsSession = new CountDownLatch(1);
         CountDownLatch clientSentData = new CountDownLatch(1);
         List<Connection> connections = Collections.synchronizedList(new ArrayList<>());
         server.verifier = (id, chain) -> {
@@ -74,8 +84,10 @@ class SocketListenerRenegotiationTest {
                 badChecks.incrementAndGet();
                 throw new SpiffeVerificationException("bad is no longer accepted");
             }
-            // The first check after a handshake once the policy narrowed: that of renegotiation #0.
+            // The first check after a handshake once the policy narrowed: that of renegotiation #0. It has read the
+            // session it checks, so #1 can no longer replace that session under it.
             if (calledByTheCheckAfterTheHandshake() && holdNextCheck.compareAndSet(true, false)) {
+                checkOfZeroHasItsSession.countDown();
                 awaitReaderWaitingForTheCheck(clientSentData, connections.get(2));
             }
         };
@@ -103,6 +115,11 @@ class SocketListenerRenegotiationTest {
                 assertEquals(1, y.readApplicationData());
                 Connection serverY = connections.get(2);
                 SSLSession established = y.engine.getSession();
+                // A check of X or Z that ran after the policy narrows could take the hold meant for #0, or count as a
+                // check of the rejected peer.
+                awaitFirstHandshakeChecked(connections.get(0), "X");
+                awaitFirstHandshakeChecked(connections.get(1), "Z");
+                awaitFirstHandshakeChecked(serverY, "Y");
 
                 narrowed.set(true);
                 holdNextCheck.set(true);
@@ -111,6 +128,10 @@ class SocketListenerRenegotiationTest {
                 established.invalidate();
                 y.engine.beginHandshake();
                 y.handshake(false);
+                // The server checks #0 on the thread that delivers its event, which may start late. If #1 installed
+                // the "bad" session first, that check would read it instead.
+                assertTrue(checkOfZeroHasItsSession.await(TIMEOUT_MILLIS, TimeUnit.MILLISECONDS),
+                        "the server did not start the check of #0 after its handshake");
                 // The client now caches the "bad" session for this server.
                 x.handshake(false);
                 SSLSession cachedBad = x.engine.getSession();
@@ -126,6 +147,11 @@ class SocketListenerRenegotiationTest {
                 y.sendApplicationData(7);
                 clientSentData.countDown();
                 int echoed = y.readApplicationData();
+                // The listener may still be receiving the events of #1 and #2, which the echo does not wait for.
+                assertTrue(serverY.delivered.tryAcquire(EVENTS_OF_Y, TIMEOUT_MILLIS, TimeUnit.MILLISECONDS),
+                        () -> "the listener did not receive all " + EVENTS_OF_Y + " events of Y: " + serverY.events
+                                + ", checks of the rejected peer: " + badChecks.get()
+                                + ", server failure: " + serverY.failure);
 
                 assertEquals(0, badChecks.get(), "the test did not resume the rejected session without a check");
                 assertFalse(serverY.events.contains("CN=bad"),
@@ -172,8 +198,13 @@ class SocketListenerRenegotiationTest {
     private static void serve(SSLSocket socket, Connection connection) {
         try {
             socket.setSoTimeout(TIMEOUT_MILLIS);
-            socket.addHandshakeCompletedListener(event -> connection.events.add(peerOf(event.getSession())));
+            socket.addHandshakeCompletedListener(event -> {
+                connection.events.add(peerOf(event.getSession()));
+                connection.delivered.release();
+            });
             socket.startHandshake();
+            // The handshake and the check after it are done.
+            connection.firstHandshakeChecked.countDown();
             InputStream in = socket.getInputStream();
             int value;
             while ((value = in.read()) >= 0) {
@@ -189,6 +220,11 @@ class SocketListenerRenegotiationTest {
                 // Closing.
             }
         }
+    }
+
+    private static void awaitFirstHandshakeChecked(Connection connection, String name) throws InterruptedException {
+        assertTrue(connection.firstHandshakeChecked.await(TIMEOUT_MILLIS, TimeUnit.MILLISECONDS),
+                () -> "the server did not check the first handshake of " + name + ": " + connection.failure);
     }
 
     // Holds the check until the client sent its byte after #2 and the server's read, which completed #2 and read the
