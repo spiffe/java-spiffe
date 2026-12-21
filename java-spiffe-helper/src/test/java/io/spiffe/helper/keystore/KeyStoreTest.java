@@ -22,6 +22,8 @@ import java.net.URISyntaxException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.nio.file.attribute.FileTime;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.security.KeyStoreException;
 import java.security.NoSuchAlgorithmException;
 import java.security.PrivateKey;
@@ -38,6 +40,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static io.spiffe.utils.TestUtils.toUri;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -46,6 +49,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
 
@@ -369,6 +374,55 @@ public class KeyStoreTest {
         assertEquals(authority, stored.getCertificate("federated.org.0"));
         assertEquals(authority, stored.getCertificate("other.org.0"));
         assertEquals(3, stored.size());
+    }
+
+    @Test
+    void testUpdates_readerNeverSeesAPartialKeyStore() throws Exception {
+        // Atomic replacement of an existing file needs Linux and a file without group and other permissions.
+        assumeTrue(System.getProperty("os.name").toLowerCase().startsWith("linux"));
+        KeyStore keyStore = newTestKeyStore(KeyStoreType.PKCS12);
+        X509Certificate authority = x509Bundle.getX509Authorities().iterator().next();
+        keyStore.storeAuthorityEntry(authorityEntry("example.org.0", authority));
+        Files.setPosixFilePermissions(keyStoreFilePath, PosixFilePermissions.fromString("rw-------"));
+        List<Throwable> failures = Collections.synchronizedList(new ArrayList<>());
+        AtomicBoolean running = new AtomicBoolean(true);
+        Thread reader = new Thread(() -> {
+            while (running.get()) {
+                try {
+                    loadTestKeyStore(KeyStoreType.PKCS12);
+                } catch (Throwable t) {
+                    failures.add(t);
+                    return;
+                }
+            }
+        });
+        reader.start();
+        try {
+            for (int i = 0; i < 150 && failures.isEmpty(); i++) {
+                keyStore.storeAuthorityEntry(authorityEntry("federated.org." + i, authority));
+            }
+        } finally {
+            running.set(false);
+            reader.join();
+        }
+
+        assertEquals(Collections.emptyList(), failures);
+    }
+
+    @Test
+    void testNewKeyStore_removesStaleTemporaryFilesOfItsFile() throws Exception {
+        keyStoreFilePath = tempDirectory.resolve("keystore");
+        Path stale = Files.write(tempDirectory.resolve(".keystore.0123456789abcdef.tmp"), new byte[]{1});
+        Path unrelated = Files.write(tempDirectory.resolve(".truststore.0123456789abcdef.tmp"), new byte[]{1});
+        FileTime twoHoursAgo = FileTime.fromMillis(System.currentTimeMillis() - TimeUnit.HOURS.toMillis(2));
+        Files.setLastModifiedTime(stale, twoHoursAgo);
+        Files.setLastModifiedTime(unrelated, twoHoursAgo);
+
+        KeyStore.builder().keyStoreFilePath(keyStoreFilePath).keyStoreType(KeyStoreType.PKCS12)
+                .keyStorePassword(STORE_PASSWORD).build();
+
+        assertFalse(Files.exists(stale));
+        assertTrue(Files.exists(unrelated));
     }
 
     // Swaps the store file for a directory so opening it for writing fails, then puts the original file back.

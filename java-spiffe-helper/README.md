@@ -81,7 +81,8 @@ It is **strongly recommended** to set restrictive file permissions for KeyStore 
 
 `chmod 600 keystore_file_name`
 
-Make sure the process running the JAVA-SPIFFE Helper has _write_ permission on the KeyStores files. 
+Make sure the process running the JAVA-SPIFFE Helper has _write_ permission on the KeyStore files. For atomic
+replacement (see [How files are written](#how-files-are-written)), it also needs write permission on their directories.
 
 ### Debug
 
@@ -137,5 +138,48 @@ The private key entry in the KeyStore is updated the same way. If any update fai
 writing the file, the live in-memory store keeps its previous entries, so a later successful write does not persist
 the failed update.
 
-Files are still written in place, so an I/O failure or crash during writing can leave a partial file. The KeyStore and
-TrustStore are written separately; the two files are not updated atomically together.
+### How files are written
+
+Where it can't change who has access to the file, the Helper replaces a store file atomically: it writes a hidden
+temporary file in the same directory (`.<file name>.<16 hex digits>.tmp`, with a long file name shortened to fit),
+flushes it and renames it over the store file. A reader sees the previous store or the new one, never a partial file. A symbolic link at the path is kept and its
+target is replaced. Temporary files left by an interrupted run are removed when the store is opened, if they are more
+than an hour old. A new file is created with the permissions any new file gets (the umask and the directory's default
+ACL).
+
+Replacing an existing file depends on the platform, because the JDK reads and copies ACLs only on some:
+
+| Platform | Existing store file |
+| --- | --- |
+| Linux | Replaced atomically if it has no group or other permissions and no setuid, setgid or sticky bit (for example `rw-------`), and written in place otherwise. On a file with an ACL, the group permissions are the ACL's mask. |
+| Windows, and other systems where the JDK exposes ACLs | Replaced atomically. The replacement gets the file's ACL, and must already have its owner. |
+| macOS and other Unix | Written in place. ACL entries grant access whatever the permissions are, and the JDK can't read them. |
+
+The replacement must already have the file's owner, and its group where the JDK exposes POSIX attributes, because the
+Helper never changes either. If it doesn't, the file is written in place. The same happens when the process isn't
+allowed to create the temporary file or to read or copy the file's permissions or ACL, when the file is a mount point (a
+bind-mounted file) or a mount check can't complete, or when the file system can't rename atomically or the rename is
+denied (for example by a Windows reader holding the file). Each time, the Helper logs one warning per file giving the
+reason. A read-only file, or one that isn't a regular file, is written in place and fails as before. A failed or
+interrupted write in place can leave a partial file. Any other failure of the replacement, such as an I/O error or no
+space left, also while inspecting the file or copying its attributes, fails the update and leaves the existing file
+unchanged.
+
+The Helper never gives a replaced file more access than it had, but it doesn't preserve ACL metadata on Linux and
+macOS. A file replaced under a directory with a default ACL carries the entries inherited from it, masked by the file's
+permissions, and loosening the mode later, for example `chmod g+r`, can make them effective.
+
+On Linux, the Helper detects a mount point from `/proc/self/mountinfo` and from the file's file store differing from its
+directory's, and treats the file as a mount point if it can't compare the file stores or read or parse `/proc/self/mountinfo`. It doesn't see
+mounts in a mount namespace it doesn't share, for example one made by a sidecar or the host. A store file bind-mounted
+there isn't necessarily a failure: the update can succeed while that namespace keeps seeing the previous file, so a
+consumer in it reads a stale store. Mount the directory that holds the store files, not the files.
+
+A replaced file is a new inode: a process that has the old file open keeps reading the old content until it reopens the
+path, and hard links aren't updated. To detect updates, watch the directory or poll the modification time. On Linux, a
+`WatchService` on the directory reports `ENTRY_CREATE` for the store file and no `ENTRY_MODIFY`, so a watch that only
+handles `ENTRY_MODIFY` misses the update. Writes in place, and the JDK's polling `WatchService` on macOS, report
+`ENTRY_MODIFY`.
+
+The KeyStore and TrustStore are written separately, KeyStore first, so a reader can see the new KeyStore with the
+previous TrustStore.

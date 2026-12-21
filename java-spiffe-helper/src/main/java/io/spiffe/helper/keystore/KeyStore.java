@@ -78,6 +78,7 @@ class KeyStore {
     }
 
     private java.security.KeyStore loadKeyStore() throws KeyStoreException {
+        KeyStoreFileWriter.removeStaleTemporaryFiles(keyStoreFilePath);
         try {
             return loadKeyStoreFromFile();
         } catch (IOException | NoSuchAlgorithmException | CertificateException e) {
@@ -131,7 +132,6 @@ class KeyStore {
     /**
      * Replaces all helper-managed authorities with the complete bundle set, including removing absent trust domains.
      * Changes are staged in a separate KeyStore and flushed once before becoming the live in-memory store.
-     * File writes remain in place, so an I/O failure can still leave a partial file.
      */
     void replaceAuthorityEntries(final List<AuthorityEntry> authorityEntries) throws KeyStoreException {
         update(replacement -> setAuthorityEntries(replacement, authorityEntries));
@@ -213,9 +213,9 @@ class KeyStore {
         }
     }
 
-    // Flush KeyStore to disk, to the configured keyStoreFilePath. The KeyStore is serialized to memory before the file
-    // is opened, so a store or encoding failure leaves the existing file as it was. An I/O failure while writing the
-    // bytes can still leave a partial file.
+    // Flush KeyStore to disk, to the configured keyStoreFilePath. The KeyStore is serialized to memory first and the
+    // file is replaced atomically where that can't change who can access it, which never leaves a partial file. The
+    // in-place fallback can, if it fails or is interrupted. See KeyStoreFileWriter for the conditions.
     private void flush(final java.security.KeyStore keyStore) throws KeyStoreException {
         try {
             KeyStoreFileWriter.write(keyStoreFilePath, outputStream -> keyStore.store(outputStream, keyStorePassword.toCharArray()));

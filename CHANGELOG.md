@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+* `java-spiffe-helper` now replaces its KeyStore and TrustStore files atomically, so a reader sees the previous or the new store, never a partial file. This applies to Linux files with no group or other permissions and to systems where the JDK exposes ACLs, such as Windows, when the replacement already has the file's owner (and group, where the JDK exposes POSIX attributes). Elsewhere, when a mount check can't complete, and when a rename can't be used, the Helper writes in place as before, which can still leave a partial file if it fails, and logs why. A replaced file is a new inode: watch the directory and handle `ENTRY_CREATE` (Linux reports no `ENTRY_MODIFY`), or poll the modification time. A store file bind-mounted into another mount namespace keeps showing the previous content after an update, because the Helper can't see that mount: mount the directory that holds the store files instead. See [How files are written](java-spiffe-helper/README.md#how-files-are-written) for the conditions, failure behavior and ACL limitation.
+
 ## [0.10.1] - 2026-12-17
 
 ### Fixed
