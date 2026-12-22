@@ -317,8 +317,8 @@ security.provider.<n>=io.spiffe.provider.SpiffeProvider
 ssl.KeyManagerFactory.algorithm=Spiffe
 ssl.TrustManagerFactory.algorithm=Spiffe
 
-# The list of spiffeIDs that will be authorized, separated by a pipe character
-ssl.spiffe.accept=spiffe://example.org/workload | spiffe://example.org/workload2 | spiffe://example2.org/workload
+# The list of spiffeIDs that will be authorized, separated by a pipe character without spaces
+ssl.spiffe.accept=spiffe://example.org/workload|spiffe://example.org/workload2|spiffe://example2.org/workload
 ```
 
 In this `java.security` file: 
@@ -328,8 +328,12 @@ It must be the number that follows the last provider in that list: the JDK stops
 missing number, so a provider declared after a gap is ignored.
 
 * replace the value of the custom property `ssl.spiffe.accept` with the SPIFFE IDs of the workloads that are 
-allowed to connect, separated by the pipe character.
+allowed to connect, separated by the pipe character. Don't put spaces around it: every peer is then rejected.
 ***If the property is not present or if it's empty, no SPIFFE ID will be authorized.*** 
+
+This format and default are those of `SpiffeTrustManagerFactory`, which implements the `Spiffe` trust manager algorithm.
+`SpiffeSslSocketFactory` reads the same property as a comma-separated list, and accepts any SPIFFE ID if it is not set.
+See [its configuration](#connect-to-postgres-db-using-tls-and-the-spiffe-sslsocketfactory).
 
 To pass your custom security properties file through the command line via system property when starting the JVM:
 
@@ -339,19 +343,20 @@ To pass your custom security properties file through the command line via system
 
 The properties defined in your custom properties file will override the properties in the master file. 
 
-The property `ssl.spiffe.accept` can also be defined through a System property passed as `-Dssl.spiffe.accept=`;
+The property `ssl.spiffe.accept` can also be defined through a System property passed as `-Dssl.spiffe.accept=`. In a
+shell, quote a list that contains the pipe character.
 
 #### Accept all SPIFFE IDs
 
-By default, only the SPIFFE IDs defined in the property `ssl.spiffe.accept` are accepted for a TLS connection. Thus,
-if the property is empty or not defined, no SPIFFE ID will be accepted. To accept all SPIFFE IDs it should be used
-the property `ssl.spiffe.acceptAll` and set as `true` in the Security properties file:
+By default, `SpiffeTrustManagerFactory` accepts only the SPIFFE IDs defined in the property `ssl.spiffe.accept`. Thus,
+if the property is empty or not defined, no SPIFFE ID will be accepted. To make it accept all SPIFFE IDs, set the
+property `ssl.spiffe.acceptAll` to `true` in the Security properties file:
 
 ```
 ssl.spiffe.acceptAll=true
 ```
 
-or through a System property: `-Dssl.spiffe.acceptAll=true`.
+or through a System property: `-Dssl.spiffe.acceptAll=true`. `SpiffeSslSocketFactory` doesn't read this property.
 
 It can also be configured when the SSL Context is created programmatically setting as `true` the option `acceptAnySpiffeId` 
 in the `SslContextOptions`:
@@ -415,13 +420,15 @@ The Workload API socket endpoint should be configured through the Environment va
 During the connection to a Postgres DB, the server presents its certificate, which is validated using trust bundles
 obtained from the SPIFFE Workload API. 
 To also validate that the SPIFFE ID presented in the server's certificate is one of a list of expected SPIFFE IDs, 
-the property `ssl.spiffe.accept` needs to be configured with the expected SPIFFE IDs separated by commas.  
+the property `ssl.spiffe.accept` needs to be configured with the expected SPIFFE IDs separated by commas without spaces.
 For example:
 
 ```
--Dssl.spiffe.accept=spiffe://domain.test/db-1,spiffe://domain.test/db-2'
+-Dssl.spiffe.accept=spiffe://domain.test/db-1,spiffe://domain.test/db-2
 ```
-If this property is not configured, any SPIFFE ID will be accepted in a TLS connection.
+
+If this property is not set or is empty, `SpiffeSslSocketFactory` accepts any SPIFFE ID. Set it so that the application
+connects only to the servers it expects.
 
 ### Configure a Tomcat connector
 

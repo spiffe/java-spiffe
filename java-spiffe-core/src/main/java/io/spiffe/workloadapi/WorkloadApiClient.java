@@ -61,6 +61,9 @@ public interface WorkloadApiClient extends Closeable {
 
     /**
      * Fetches a SPIFFE JWT-SVID on one-shot blocking call.
+     * <p>
+     * If the Workload API returns several JWT-SVIDs, this method returns the default identity, which is the first entry
+     * of the response's <code>svids</code>. To get the others too, use {@link #fetchJwtSvids(String, String...)}.
      *
      * @param audience      the audience of the JWT-SVID
      * @param extraAudience the extra audience for the JWT_SVID
@@ -71,6 +74,8 @@ public interface WorkloadApiClient extends Closeable {
 
     /**
      * Fetches a SPIFFE JWT-SVID on one-shot blocking call.
+     * <p>
+     * The subject is sent in the request, and this method returns the first entry of the response's <code>svids</code>.
      *
      * @param subject       a SPIFFE ID
      * @param audience      the audience of the JWT-SVID
@@ -81,22 +86,28 @@ public interface WorkloadApiClient extends Closeable {
     JwtSvid fetchJwtSvid(SpiffeId subject, String audience, String... extraAudience) throws JwtSvidException;
 
     /**
-     * Fetches all SPIFFE JWT-SVIDs on one-shot blocking call.
+     * Fetches the workload's SPIFFE JWT-SVIDs on one-shot blocking call.
+     * <p>
+     * If several JWT-SVIDs in the response have the same non-empty hint, only the first of them is returned. The ones
+     * without a hint are all returned.
      *
      * @param audience      the audience of the JWT-SVID
      * @param extraAudience the extra audience for the JWT_SVID
-     * @return all of {@link JwtSvid} object
+     * @return the JWT-SVIDs, in the order of the response
      * @throws JwtSvidException if there is an error fetching or processing the JWT from the Workload API
      */
     List<JwtSvid> fetchJwtSvids(String audience, String... extraAudience) throws JwtSvidException;
 
     /**
-     * Fetches a SPIFFE JWT-SVID on one-shot blocking call.
+     * Fetches the SPIFFE JWT-SVIDs for the given subject on one-shot blocking call.
+     * <p>
+     * If several JWT-SVIDs in the response have the same non-empty hint, only the first of them is returned. The ones
+     * without a hint are all returned.
      *
      * @param subject       a SPIFFE ID
      * @param audience      the audience of the JWT-SVID
      * @param extraAudience the extra audience for the JWT_SVID
-     * @return all of {@link JwtSvid} objectÏ
+     * @return the JWT-SVIDs, in the order of the response
      * @throws JwtSvidException if there is an error fetching or processing the JWT from the Workload API
      */
     List<JwtSvid> fetchJwtSvids(SpiffeId subject, String audience, String... extraAudience) throws JwtSvidException;

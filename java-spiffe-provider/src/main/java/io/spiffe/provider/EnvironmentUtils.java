@@ -14,8 +14,8 @@ final class EnvironmentUtils {
 
     /**
      * Looks for a variable name defined in the environment.
-     * It first looks in the {@link Security} environment, if it is not defined or is a blank value,
-     * it looks in the {@link System}  environment, if it is not defined or is a blank value,
+     * It first looks in the {@link System} properties, if it is not defined or is a blank value,
+     * it looks in the {@link Security} properties, if it is not defined or is a blank value,
      * returns the defaultValue.
      * @param variableName the key of the variable to look for in the environment
      * @param defaultValue the value that is returned if the variable has no value in the environment
@@ -32,10 +32,10 @@ final class EnvironmentUtils {
 
     /**
      * Looks for a variable name defined in the environment.
-     * It first looks in the {@link Security} environment, if it is not defined or is a blank value,
-     * it looks in the {@link System} environment.
+     * It first looks in the {@link System} properties, if it is not defined or is a blank value,
+     * it looks in the {@link Security} properties.
      * @param variableName the key of the variable to look for in the environment
-     * @return a String with a value
+     * @return a String with a value, empty if the variable has no value in the environment
      */
     static String getProperty(final String variableName) {
         String value;

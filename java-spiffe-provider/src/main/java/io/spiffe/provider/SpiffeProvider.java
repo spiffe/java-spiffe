@@ -33,14 +33,16 @@ import static io.spiffe.provider.SpiffeProviderConstants.PROVIDER_NAME;
  * register the provider by calling {@link #install()} instead.
  * <p>
  * Also, to configure the accepted SPIFFE IDs, add to the java.security the list of SPIFFE IDs
- * separated by the pipe character:
+ * separated by the pipe character without spaces:
  * <pre>
- *      ssl.spiffe.accept=spiffe://example.org/workload1 | spiffe://example.org/workload2
+ *      ssl.spiffe.accept=spiffe://example.org/workload1|spiffe://example.org/workload2
  * </pre>
- * This property can also be defined as a System parameter passed through <code>-Dssl.spiffe.accept</code>:
+ * This property can also be defined as a System parameter passed through <code>-Dssl.spiffe.accept</code>, quoted in
+ * a shell because of the pipe character:
  * <pre>
- *      -Dssl.spiffe.accept=spiffe://example.org/workload1 | spiffe://example.org/workload2
+ *      '-Dssl.spiffe.accept=spiffe://example.org/workload1|spiffe://example.org/workload2'
  * </pre>
+ * {@link SpiffeSslSocketFactory} reads this property in another format and with another default.
  * <p>
  * To configure the `TrustManager` to accept any SPIFFE ID presented by a peer,
  * the property <code>ssl.spiffe.acceptAll</code> must be set with the value <code>true</code>:

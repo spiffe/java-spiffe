@@ -32,22 +32,30 @@ public interface JwtSvidSource {
     JwtSvid fetchJwtSvid(SpiffeId subject, String audience, String... extraAudiences) throws JwtSvidException;
 
     /**
-     * Fetches all SPIFFE JWT-SVIDs on one-shot blocking call.
+     * Fetches the SPIFFE JWT-SVIDs for the given audiences on one-shot blocking call.
+     * <p>
+     * The sources in this library return what
+     * {@link io.spiffe.workloadapi.WorkloadApiClient#fetchJwtSvids(String, String...)} returns: of the
+     * JWT-SVIDs with the same non-empty hint, only the first.
      *
      * @param audience      the audience of the JWT-SVID
      * @param extraAudience the extra audience for the JWT_SVID
-     * @return all of {@link JwtSvid} object
+     * @return a list of {@link JwtSvid}s
      * @throws JwtSvidException if there is an error fetching or processing the JWT from the Workload API
      */
     List<JwtSvid> fetchJwtSvids(String audience, String... extraAudience) throws JwtSvidException;
 
     /**
-     * Fetches all SPIFFE JWT-SVIDs on one-shot blocking call.
+     * Fetches the SPIFFE JWT-SVIDs for the given subject and audiences on one-shot blocking call.
+     * <p>
+     * The sources in this library return what
+     * {@link io.spiffe.workloadapi.WorkloadApiClient#fetchJwtSvids(SpiffeId, String, String...)} returns: of the
+     * JWT-SVIDs with the same non-empty hint, only the first.
      *
      * @param subject       a SPIFFE ID
      * @param audience      the audience of the JWT-SVID
      * @param extraAudience the extra audience for the JWT_SVID
-     * @return all of {@link JwtSvid} object
+     * @return a list of {@link JwtSvid}s
      * @throws JwtSvidException if there is an error fetching or processing the JWT from the Workload API
      */
     List<JwtSvid> fetchJwtSvids(SpiffeId subject, String audience, String... extraAudience) throws JwtSvidException;
