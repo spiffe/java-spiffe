@@ -31,7 +31,7 @@ subprojects {
         shadowVersion = '9.0.0'
 
         //IMPORTANT: This must match the Netty version used by grpc-netty (checked by verifyNettyVersions)
-        nettyVersion = '4.2.17.Final'
+        nettyVersion = '4.2.22.Final'
     }
 
     apply plugin: 'com.vanniktech.maven.publish'
