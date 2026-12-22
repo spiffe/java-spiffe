@@ -3,23 +3,17 @@
 [![Build Status](https://github.com/spiffe/java-spiffe/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/spiffe/java-spiffe/actions/workflows/build.yml?query=branch%3Amain)
 [![Coverage Status](https://coveralls.io/repos/github/spiffe/java-spiffe/badge.svg)](https://coveralls.io/github/spiffe/java-spiffe?branch=main)
 
-## Overview
+Java libraries for [SPIFFE](https://spiffe.io) workload identity: a
+[Workload API](https://github.com/spiffe/spiffe/blob/main/standards/SPIFFE_Workload_API.md) client,
+[X.509-SVID](https://github.com/spiffe/spiffe/blob/main/standards/X509-SVID.md) and
+[JWT-SVID](https://github.com/spiffe/spiffe/blob/main/standards/JWT-SVID.md) handling, and a Java Security Provider for
+mutual TLS (mTLS).
 
-The JAVA-SPIFFE library provides functionality to interact with the Workload API to fetch X.509 and JWT SVIDs and Bundles, 
-and a Java Security Provider implementation to be plugged into the Java Security architecture. This is essentially 
-an X.509-SVID based KeyStore and TrustStore implementation that handles the certificates in memory and receives the updates 
-asynchronously from the Workload API. The KeyStore handles the Certificate chain and Private Key to prove identity 
-in a TLS connection, and the TrustStore handles the trusted bundles (supporting federated bundles) and performs 
-peer's certificate and SPIFFE ID verification. 
-
-This library contains three modules:
-
-* [java-spiffe-core](java-spiffe-core/README.md): Core functionality to interact with the Workload API, and to process and validate 
-X.509 and JWT SVIDs and bundles.
-
-* [java-spiffe-provider](java-spiffe-provider/README.md): Java Provider implementation.
-
-* [java-spiffe-helper](java-spiffe-helper/README.md): Helper to store X.509 SVIDs and Bundles in Java Keystores in disk.
+| Module | What it does |
+| --- | --- |
+| [java-spiffe-core](java-spiffe-core/README.md) | Fetches X.509-SVIDs, JWT-SVIDs and trust bundles from the Workload API, follows X.509-SVID and bundle rotation, and validates SVIDs |
+| [java-spiffe-provider](java-spiffe-provider/README.md) | Java Security Provider and `SSLContext` support for TLS and mTLS. Handles credential rotation in memory, verifies peer certificates, including those of federated trust domains, and enforces your SPIFFE ID policy |
+| [java-spiffe-helper](java-spiffe-helper/README.md) | Writes the workload's X.509-SVID and trust bundles to Java KeyStore files on disk and updates them as they rotate |
 
 **Supports Java 8+**
 
