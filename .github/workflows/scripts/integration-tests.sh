@@ -1,19 +1,40 @@
 #!/usr/bin/env bash
 
-# Start a SPIRE Server and Agent and run the integration tests
-# Only works on Linux.
+# Start a SPIRE Server and Agent and run the integration tests.
+# Only works on Linux, on x86_64 or arm64, and only with --yes as the first argument.
+# Any further arguments go to Gradle.
 
 set -euf -o pipefail
 
 export SPIFFE_ENDPOINT_SOCKET="unix:/tmp/spire-agent/public/api.sock"
 
+# CONTRIBUTING.md names the folder this version unpacks into.
 spire_version="1.16.0"
 spire_folder="spire-${spire_version}"
-case "$(uname -m)" in
-  x86_64 | amd64) spire_arch="amd64" ;;
-  aarch64 | arm64) spire_arch="arm64" ;;
-  *) echo "Unsupported architecture: $(uname -m)" >&2; exit 1 ;;
+
+platform="$(uname -sm)"
+case "${platform}" in
+  "Linux x86_64" | "Linux amd64") spire_arch="amd64" ;;
+  "Linux aarch64" | "Linux arm64") spire_arch="arm64" ;;
+  *)
+    echo "integration-tests.sh supports only Linux on x86_64 or arm64, not ${platform}. Nothing was changed." >&2
+    exit 1
+    ;;
 esac
+
+if [ "${1:-}" != "--yes" ]; then
+  cat >&2 <<EOF
+integration-tests.sh is written for CI. Nothing was changed. On this machine, it would:
+- download SPIRE and unpack it into ${PWD}/${spire_folder}
+- run a SPIRE server and agent, with their sockets and logs in /tmp/spire-server and /tmp/spire-agent
+- when it ends, even after a failure, kill every spire-server and spire-agent process with SIGKILL,
+  not only its own, and delete the API sockets in those two folders and the ${spire_folder} folder
+To accept this, run it again with --yes.
+EOF
+  exit 1
+fi
+shift
+
 spire_server_log_file="/tmp/spire-server/server.log"
 spire_agent_log_file="/tmp/spire-agent/agent.log"
 
@@ -25,7 +46,7 @@ function cleanup() {
   rm -rf ${spire_folder}
 }
 
-# Some cleanup: kill spire processes that could have remained from previous run
+# Runs on every exit from here on, so the checks above must stay before it.
 trap cleanup EXIT
 
 # Install and run a SPIRE server
@@ -80,5 +101,6 @@ bin/spire-server entry create -parentID ${agent_id} -spiffeID spiffe://example.o
 sleep 10  # this value is derived from the default Agent sync interval
 popd
 
-# Run only the integration tests (java-spiffe-core and java-spiffe-provider)
-./gradlew integrationTest "$@"
+# Run only the integration tests (java-spiffe-core and java-spiffe-provider). Without --rerun, Gradle skips
+# them when no code changed, because it can't see that SPIRE is new.
+./gradlew integrationTest --rerun "$@"
