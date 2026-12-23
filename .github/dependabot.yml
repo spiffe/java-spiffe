@@ -6,11 +6,18 @@ updates:
       interval: "weekly"
     commit-message:
       prefix: "chore(deps)"
+    # nettyVersion has to match the Netty version that grpc-netty uses, so change it with gRPC.
+    # The update types limit this to version updates. Security updates aren't ignored.
+    ignore:
+      - dependency-name: "io.netty:*"
+        update-types:
+          - "version-update:semver-major"
+          - "version-update:semver-minor"
+          - "version-update:semver-patch"
     groups:
       grpc:
         patterns:
           - "io.grpc:*"
-          - "io.netty:*"
 
       protobuf:
         patterns:
