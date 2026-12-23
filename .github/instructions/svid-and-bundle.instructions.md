@@ -15,7 +15,7 @@ For X.509-SVIDs, check:
 - expiry and malformed certificate handling
 
 For JWT-SVIDs, check:
-- audience, subject, issuer, expiry, and not-before validation
+- audience, subject, expiry, and not-before validation
 - algorithm and key ID handling, and how a key is selected from the bundle
 - behavior when the bundle has multiple, missing, or unusable keys
 - that signature verification cannot be skipped for any token shape
