@@ -307,8 +307,6 @@ public final class DefaultWorkloadApiClient implements WorkloadApiClient {
 
     /**
      * {@inheritDoc}
-     *
-     * @return
      */
     @Override
     public List<JwtSvid> fetchJwtSvids(SpiffeId subject,

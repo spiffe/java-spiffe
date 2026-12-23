@@ -98,7 +98,7 @@ public class JwtSvid {
      * @param token           a token as a string that is parsed and validated
      * @param jwtBundleSource an implementation of a {@link BundleSource} that provides the JWT authorities to
      *                        verify the signature
-     * @param audience        audience as a list of strings used to validate the 'aud' claim
+     * @param audience        the expected audiences. The 'aud' claim must contain all of them, and can contain others
      * @return an instance of a {@link JwtSvid} with a SPIFFE ID parsed from the 'sub', audience from 'aud', and expiry
      * from 'exp' claim.
      * @throws JwtSvidException           when the token expired or the expiration claim is missing,
@@ -108,8 +108,8 @@ public class JwtSvid {
      *                                    when the header 'kid' is missing,
      *                                    when the header 'typ' is present and is not 'JWT' or 'JOSE'
      *                                    when the signature cannot be verified,
-     *                                    when the 'aud' claim has an audience that is not in the audience list
-     *                                    provided as parameter
+     *                                    when the 'aud' claim is missing or does not contain all the expected
+     *                                    audiences
      * @throws IllegalArgumentException   when the token is blank, when the audience is empty, or when the token
      *                                    cannot be parsed
      * @throws BundleNotFoundException    if the bundle for the trust domain of the spiffe id from the 'sub'
@@ -137,7 +137,7 @@ public class JwtSvid {
      * @param token           a token as a string that is parsed and validated
      * @param jwtBundleSource an implementation of a {@link BundleSource} that provides the JWT authorities to
      *                        verify the signature
-     * @param audience        audience as a list of strings used to validate the 'aud' claim
+     * @param audience        the expected audiences. The 'aud' claim must contain all of them, and can contain others
      * @param hint            a hint that can be used to provide guidance on how this identity should be used
      * @return an instance of a {@link JwtSvid} with a SPIFFE ID parsed from the 'sub', audience from 'aud', and expiry
      * from 'exp' claim.
@@ -148,8 +148,8 @@ public class JwtSvid {
      *                                    when the header 'kid' is missing,
      *                                    when the header 'typ' is present and is not 'JWT' or 'JOSE'
      *                                    when the signature cannot be verified,
-     *                                    when the 'aud' claim has an audience that is not in the audience list
-     *                                    provided as parameter
+     *                                    when the 'aud' claim is missing or does not contain all the expected
+     *                                    audiences
      * @throws IllegalArgumentException   when the token is blank, when the audience is empty, or when the token
      *                                    cannot be parsed
      * @throws BundleNotFoundException    if the bundle for the trust domain of the spiffe id from the 'sub'
@@ -205,13 +205,13 @@ public class JwtSvid {
      * The JWT-SVID signature is not verified.
      *
      * @param token    a token as a string that is parsed and validated
-     * @param audience audience as a list of strings used to validate the 'aud' claim
+     * @param audience the expected audiences. The 'aud' claim must contain all of them, and can contain others
      * @return an instance of a {@link JwtSvid} with a SPIFFE ID parsed from the 'sub', audience from 'aud', and expiry
      * from 'exp' claim.
      * @throws JwtSvidException         when the token expired or the expiration claim is missing,
      *                                  when the token has an 'nbf' (not before) claim with a time more than 60 seconds
      *                                  in the future,
-     *                                  when the 'aud' has an audience that is not in the audience provided as parameter,
+     *                                  when the 'aud' claim is missing or does not contain all the expected audiences,
      *                                  when the 'alg' is not supported (See {@link JwtSignatureAlgorithm}),
      *                                  when the header 'typ' is present and is not 'JWT' or 'JOSE'.
      * @throws IllegalArgumentException when the audience is empty or when the token cannot be parsed
@@ -229,14 +229,14 @@ public class JwtSvid {
      * The JWT-SVID signature is not verified.
      *
      * @param token    a token as a string that is parsed and validated
-     * @param audience audience as a list of strings used to validate the 'aud'
+     * @param audience the expected audiences. The 'aud' claim must contain all of them, and can contain others
      * @param hint     a hint that can be used to provide guidance on how this identity should be used
      * @return an instance of a {@link JwtSvid} with a SPIFFE ID parsed from the 'sub', audience from 'aud', and expiry
      * from 'exp' claim.
      * @throws JwtSvidException         when the token expired or the expiration claim is missing,
      *                                  when the token has an 'nbf' (not before) claim with a time more than 60 seconds
      *                                  in the future,
-     *                                  when the 'aud' has an audience that is not in the audience provided as parameter,
+     *                                  when the 'aud' claim is missing or does not contain all the expected audiences,
      *                                  when the 'alg' is not supported (See {@link JwtSignatureAlgorithm}),
      *                                  when the header 'typ' is present and is not 'JWT' or 'JOSE'.
      * @throws IllegalArgumentException when the audience is empty or when the token cannot be parsed

@@ -140,8 +140,8 @@ the cached JWT-SVIDs have passed half of their lifetime.
 
 The Workload API returns a JWT-SVID for each SPIFFE ID that the workload is entitled to, and `fetchJwtSvid` returns
 the first one. To choose another one, for example by its hint, configure an `svidPicker` in the `JwtSourceOptions`.
-It is called with all the JWT-SVIDs returned for the requested audiences, and subject if one is given, and
-`fetchJwtSvid` returns the JWT-SVID that it picks:
+It is called with the JWT-SVIDs that `fetchJwtSvids` returns for the requested audiences, and subject if one is
+given: of those with the same non-empty hint, only the first. `fetchJwtSvid` returns the JWT-SVID that it picks:
 
 ```
     JwtSourceOptions jwtSourceOptions = JwtSourceOptions
@@ -157,8 +157,8 @@ It is called with all the JWT-SVIDs returned for the requested audiences, and su
 ```
 
 If the picker returns `null` or throws a `RuntimeException`, `fetchJwtSvid` throws a `JwtSvidException`, with the
-exception thrown by the picker as its cause. The list passed to the picker cannot be modified, and `fetchJwtSvids`
-still returns all the JWT-SVIDs. `CachedJwtSource` takes the same option and applies the picker to the cached
+exception thrown by the picker as its cause. The list passed to the picker cannot be modified, and the picker doesn't
+change what `fetchJwtSvids` returns. `CachedJwtSource` takes the same option and applies the picker to the cached
 JWT-SVIDs.
 
 ### Configure a timeout for JwtSource initialization 

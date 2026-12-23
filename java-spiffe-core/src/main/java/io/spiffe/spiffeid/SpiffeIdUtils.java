@@ -46,13 +46,16 @@ public final class SpiffeIdUtils {
     }
 
     /**
-     * Parses a string representing a list of SPIFFE IDs and returns a list of instances of {@link SpiffeId}.
+     * Parses a string representing a list of SPIFFE IDs and returns a set of instances of {@link SpiffeId}.
+     * <p>
+     * Spaces around the separator are not trimmed, and make the parsing fail.
      *
      * @param spiffeIds a list of SPIFFE IDs represented in a string
-     * @param separator used to separate the SPIFFE IDs in the string. Only the pipe character and the blank space
-     *                  are valid separators
-     * @return a list of {@link SpiffeId} instances.
-     * @throws IllegalArgumentException is the separator provided is not valid
+     * @param separator used to separate the SPIFFE IDs in the string. Only the pipe character, the comma and the
+     *                  blank space are valid separators
+     * @return a set of {@link SpiffeId} instances, empty if the string is null or blank
+     * @throws IllegalArgumentException if the separator is not valid or if an empty entry precedes a SPIFFE ID
+     * @throws io.spiffe.exception.InvalidSpiffeIdException if any of the SPIFFE IDs is not valid
      */
     public static Set<SpiffeId> toSetOfSpiffeIds(final String spiffeIds, final char separator) {
         if (isBlank(spiffeIds)) {
@@ -70,11 +73,14 @@ public final class SpiffeIdUtils {
     }
 
     /**
-     * Return the list of the SPIFFE IDs parsed from the String parameter, using the default separator (pipe character).
+     * Returns the set of the SPIFFE IDs parsed from the String parameter, using the default separator (pipe character).
+     * <p>
+     * Spaces around the separator are not trimmed, and make the parsing fail.
      *
      * @param spiffeIds a String representing a list of SPIFFE IDs separated by the pipe character
-     * @return a list of {@link SpiffeId} instances
-     * @throws IllegalArgumentException is the string provided is blank
+     * @return a set of {@link SpiffeId} instances, empty if the string is null or blank
+     * @throws IllegalArgumentException if an empty entry precedes a SPIFFE ID
+     * @throws io.spiffe.exception.InvalidSpiffeIdException if any of the SPIFFE IDs is not valid
      */
     public static Set<SpiffeId> toSetOfSpiffeIds(final String spiffeIds) {
         return toSetOfSpiffeIds(spiffeIds, DEFAULT_CHAR_SEPARATOR);

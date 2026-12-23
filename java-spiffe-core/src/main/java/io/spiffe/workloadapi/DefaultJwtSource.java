@@ -130,8 +130,8 @@ public class DefaultJwtSource implements JwtSource {
     /**
      * Fetches a new JWT SVID from the Workload API for the given audiences.
      * <p>
-     * If the source has an SVID picker, it chooses the JWT SVID from all the JWT SVIDs returned by the Workload API.
-     * Otherwise, the first one is returned.
+     * If the source has an SVID picker, it chooses the JWT SVID from those that
+     * {@link #fetchJwtSvids(String, String...)} returns. Otherwise, the first one is returned.
      *
      * @return a {@link JwtSvid}
      * @throws JwtSvidException      if there is an error fetching the JWT SVID, or if the SVID picker returns null
@@ -153,8 +153,8 @@ public class DefaultJwtSource implements JwtSource {
     /**
      * Fetches a new JWT SVID from the Workload API for the given subject SPIFFE ID and audiences.
      * <p>
-     * If the source has an SVID picker, it chooses the JWT SVID from all the JWT SVIDs returned by the Workload API.
-     * Otherwise, the first one is returned.
+     * If the source has an SVID picker, it chooses the JWT SVID from those that
+     * {@link #fetchJwtSvids(SpiffeId, String, String...)} returns. Otherwise, the first one is returned.
      *
      * @return a {@link JwtSvid}
      * @throws JwtSvidException      if there is an error fetching the JWT SVID, or if the SVID picker returns null
@@ -183,9 +183,9 @@ public class DefaultJwtSource implements JwtSource {
     }
 
     /**
-     * Fetches all new JWT SVIDs from the Workload API for the given subject SPIFFE ID and audiences.
+     * Fetches new JWT SVIDs from the Workload API for the given subject SPIFFE ID and audiences.
      *
-     * @return all {@link JwtSvid}s
+     * @return what {@link WorkloadApiClient#fetchJwtSvids(SpiffeId, String, String...)} returns
      * @throws IllegalStateException if the source is closed
      */
     @Override

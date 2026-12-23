@@ -1,5 +1,13 @@
 # Changelog
 
+## [Unreleased]
+
+### Documentation
+
+* Correct the `ssl.spiffe.accept` examples in the provider README and the `SpiffeProvider` Javadoc. They had spaces around the separator, and such a list rejects every peer: write it without spaces. `SpiffeTrustManagerFactory` separates the SPIFFE IDs with `|` and accepts none when the property isn't set. `SpiffeSslSocketFactory` separates them with `,` and accepts any when it isn't set, so always set it there ([#567](https://github.com/spiffe/java-spiffe/pull/567)).
+* Correct the Javadoc of `JwtSvid.parseAndValidate` and `parseInsecure`: the token's `aud` claim must contain all the expected audiences, and can contain others ([#567](https://github.com/spiffe/java-spiffe/pull/567)).
+* Correct the Javadoc of the `fetchJwtSvids` methods: of the JWT-SVIDs with the same non-empty hint, they return only the first ([#567](https://github.com/spiffe/java-spiffe/pull/567)).
+
 ## [0.10.1] - 2026-12-17
 
 ### Fixed
