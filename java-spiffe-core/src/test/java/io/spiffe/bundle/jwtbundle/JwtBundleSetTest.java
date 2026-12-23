@@ -97,11 +97,9 @@ class JwtBundleSetTest {
         JwtBundle jwtBundle1 = new JwtBundle(TrustDomain.parse("example.org"));
         List<JwtBundle> bundleList = Collections.singletonList(jwtBundle1);
         JwtBundleSet bundleSet = JwtBundleSet.of(bundleList);
-        try {
-            bundleSet.getBundleForTrustDomain(null);
-        } catch (NullPointerException e) {
-            assertEquals("trustDomain must not be null", e.getMessage());
-        }
+        NullPointerException e = assertThrows(NullPointerException.class,
+                () -> bundleSet.getBundleForTrustDomain(null));
+        assertEquals("trustDomain must not be null", e.getMessage());
     }
 
     @Test
@@ -148,11 +146,9 @@ class JwtBundleSetTest {
         JwtBundle jwtBundle1 = new JwtBundle(TrustDomain.parse("example.org"));
         List<JwtBundle> bundleList = Collections.singletonList(jwtBundle1);
         JwtBundleSet bundleSet = JwtBundleSet.of(bundleList);
-        try {
-            bundleSet.put(null);
-        } catch (NullPointerException e) {
-            assertEquals("jwtBundle must not be null", e.getMessage());
-        }
+        NullPointerException e = assertThrows(NullPointerException.class,
+                () -> bundleSet.put(null));
+        assertEquals("jwtBundle must not be null", e.getMessage());
     }
 
     @Test

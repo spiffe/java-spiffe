@@ -208,20 +208,16 @@ class JwtBundleTest {
 
     @Test
     void testLoad_NullTrustDomain_ThrowsNullPointerException() throws KeyException, JwtBundleException {
-        try {
-            JwtBundle.load(null, Paths.get("path-to-file"));
-        } catch (NullPointerException e) {
-            assertEquals("trustDomain must not be null", e.getMessage());
-        }
+        NullPointerException e = assertThrows(NullPointerException.class,
+                () -> JwtBundle.load(null, Paths.get("path-to-file")));
+        assertEquals("trustDomain must not be null", e.getMessage());
     }
 
     @Test
     void testLoad_NullBundlePath_ThrowsNullPointerException() throws KeyException, JwtBundleException {
-        try {
-            JwtBundle.load(TrustDomain.parse("example.org"), null);
-        } catch (NullPointerException e) {
-            assertEquals("bundlePath must not be null", e.getMessage());
-        }
+        NullPointerException e = assertThrows(NullPointerException.class,
+                () -> JwtBundle.load(TrustDomain.parse("example.org"), null));
+        assertEquals("bundlePath must not be null", e.getMessage());
     }
 
     @Test
@@ -301,20 +297,16 @@ class JwtBundleTest {
 
     @Test
     void testParse_NullTrustDomain_ThrowsNullPointerException() throws KeyException, JwtBundleException {
-        try {
-            JwtBundle.parse(null, "json".getBytes());
-        } catch (NullPointerException e) {
-            assertEquals("trustDomain must not be null", e.getMessage());
-        }
+        NullPointerException e = assertThrows(NullPointerException.class,
+                () -> JwtBundle.parse(null, "json".getBytes()));
+        assertEquals("trustDomain must not be null", e.getMessage());
     }
 
     @Test
     void testParse_NullBundleBytes_ThrowsNullPointerException() throws KeyException, JwtBundleException {
-        try {
-            JwtBundle.parse(TrustDomain.parse("example.org"), null);
-        } catch (NullPointerException e) {
-            assertEquals("bundleBytes must not be null", e.getMessage());
-        }
+        NullPointerException e = assertThrows(NullPointerException.class,
+                () -> JwtBundle.parse(TrustDomain.parse("example.org"), null));
+        assertEquals("bundleBytes must not be null", e.getMessage());
     }
 
 
@@ -378,31 +370,25 @@ class JwtBundleTest {
     @Test
     void testAddJwtAuthority_emtpyKeyId_throwsIllegalArgumentException() {
         JwtBundle jwtBundle = new JwtBundle(TrustDomain.parse("example.org"));
-        try {
-            jwtBundle.putJwtAuthority("", new DummyPublicKey());
-        } catch (IllegalArgumentException e) {
-            assertEquals("KeyId cannot be empty", e.getMessage());
-        }
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                () -> jwtBundle.putJwtAuthority("", new DummyPublicKey()));
+        assertEquals("KeyId cannot be empty", e.getMessage());
     }
 
     @Test
     void testAddJwtAuthority_nullKeyId_throwsNullPointerException() {
         JwtBundle jwtBundle = new JwtBundle(TrustDomain.parse("example.org"));
-        try {
-            jwtBundle.putJwtAuthority(null, new DummyPublicKey());
-        } catch (NullPointerException e) {
-            assertEquals("keyId must not be null", e.getMessage());
-        }
+        NullPointerException e = assertThrows(NullPointerException.class,
+                () -> jwtBundle.putJwtAuthority(null, new DummyPublicKey()));
+        assertEquals("keyId must not be null", e.getMessage());
     }
 
     @Test
     void testAddJwtAuthority_nullJwtAuthority_throwsNullPointerException() {
         JwtBundle jwtBundle = new JwtBundle(TrustDomain.parse("example.org"));
-        try {
-            jwtBundle.putJwtAuthority("key1", null);
-        } catch (NullPointerException e) {
-            assertEquals("jwtAuthority must not be null", e.getMessage());
-        }
+        NullPointerException e = assertThrows(NullPointerException.class,
+                () -> jwtBundle.putJwtAuthority("key1", null));
+        assertEquals("jwtAuthority must not be null", e.getMessage());
     }
 
     @Test
