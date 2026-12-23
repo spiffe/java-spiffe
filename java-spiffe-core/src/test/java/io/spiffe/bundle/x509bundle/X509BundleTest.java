@@ -91,11 +91,9 @@ public class X509BundleTest {
     @Test
     void testGetBundleForTrustDomain_notBundleFound_throwsBundleNotFoundException() {
         X509Bundle x509Bundle = new X509Bundle(TrustDomain.parse("example.org"));
-        try {
-            x509Bundle.getBundleForTrustDomain(TrustDomain.parse("other.org"));
-        } catch (BundleNotFoundException e) {
-            assertEquals("No X.509 bundle found for trust domain other.org", e.getMessage());
-        }
+        BundleNotFoundException e = assertThrows(BundleNotFoundException.class,
+                () -> x509Bundle.getBundleForTrustDomain(TrustDomain.parse("other.org")));
+        assertEquals("No X.509 bundle found for trust domain other.org", e.getMessage());
     }
 
     @Test
