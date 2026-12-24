@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+* Fix TLS handshakes that failed when the X.509-SVID rotated during the handshake, because `SpiffeKeyManager` could return the private key of one SVID and the certificate chain of another. A handshake now gets both from the same SVID, provided that the TLS implementation passes on the alias instance that it was given, as the JDK's does ([#574](https://github.com/spiffe/java-spiffe/pull/574)).
+
 ## [0.10.1] - 2026-12-17
 
 ### Fixed

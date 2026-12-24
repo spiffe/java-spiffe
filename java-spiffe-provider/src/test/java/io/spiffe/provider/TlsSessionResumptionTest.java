@@ -347,7 +347,10 @@ class TlsSessionResumptionTest {
         }
 
         X509Svid issueSvid(String name, Instant notAfter) throws Exception {
-            KeyPair leafKeys = newKeyPair();
+            return issueSvid(name, notAfter, newKeyPair());
+        }
+
+        X509Svid issueSvid(String name, Instant notAfter, KeyPair leafKeys) throws Exception {
             JcaX509v3CertificateBuilder builder = builder("CN=" + name, leafKeys, notAfter);
             builder.addExtension(Extension.basicConstraints, true, new BasicConstraints(false));
             builder.addExtension(Extension.keyUsage, true, new KeyUsage(KeyUsage.digitalSignature));
