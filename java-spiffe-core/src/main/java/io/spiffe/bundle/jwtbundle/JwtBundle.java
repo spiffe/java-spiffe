@@ -5,9 +5,9 @@ import com.nimbusds.jose.jwk.Curve;
 import com.nimbusds.jose.jwk.ECKey;
 import com.nimbusds.jose.jwk.JWK;
 import com.nimbusds.jose.jwk.JWKSet;
-import com.nimbusds.jose.jwk.KeyType;
 import com.nimbusds.jose.jwk.RSAKey;
-import io.spiffe.internal.JwtSignatureAlgorithm;
+import com.nimbusds.jose.util.IOUtils;
+import com.nimbusds.jose.util.JSONObjectUtils;
 import io.spiffe.bundle.BundleSource;
 import io.spiffe.exception.AuthorityNotFoundException;
 import io.spiffe.exception.BundleNotFoundException;
@@ -16,25 +16,35 @@ import io.spiffe.spiffeid.TrustDomain;
 import org.apache.commons.lang3.StringUtils;
 
 import java.io.IOException;
+import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.security.KeyException;
 import java.security.PublicKey;
 import java.security.interfaces.ECPublicKey;
 import java.security.interfaces.RSAPublicKey;
+import java.security.spec.ECFieldFp;
+import java.security.spec.ECParameterSpec;
+import java.security.spec.InvalidKeySpecException;
 import java.text.ParseException;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 
 /**
  * Represents a collection of trusted JWT authorities (Public Keys) for a trust domain.
  */
 public final class JwtBundle implements BundleSource<JwtBundle> {
+
+    private static final Logger log =
+            Logger.getLogger(JwtBundle.class.getName());
 
     private final TrustDomain trustDomain;
 
@@ -66,13 +76,15 @@ public final class JwtBundle implements BundleSource<JwtBundle> {
     /**
      * Loads a JWT bundle from a file on disk. The file must contain a standard RFC 7517 JWKS document.
      * <p>
-     * Key Types supported are EC and RSA.
+     * Key Types supported are EC and RSA. Keys that can't be used are skipped, as in
+     * {@link #parse(TrustDomain, byte[])}.
      *
      * @param trustDomain a {@link TrustDomain} to associate to the JWT bundle.
      * @param bundlePath  a path to a file containing the JWT authorities (public keys).
      * @return an instance of a {@link JwtBundle}
-     * @throws JwtBundleException if there is an error reading or parsing the file, or if a keyId is empty
-     * @throws KeyException       if the bundle file contains a key type that is not supported
+     * @throws JwtBundleException if the file can't be read, or for the reasons given in
+     *                            {@link #parse(TrustDomain, byte[])}
+     * @throws KeyException       never; declared for compatibility
      */
     public static JwtBundle load(TrustDomain trustDomain,
                                  Path bundlePath)
@@ -81,22 +93,26 @@ public final class JwtBundle implements BundleSource<JwtBundle> {
         Objects.requireNonNull(bundlePath, "bundlePath must not be null");
 
         try {
-            JWKSet jwkSet = JWKSet.load(bundlePath.toFile());
-            return toJwtBundle(trustDomain, jwkSet);
-        } catch (IllegalArgumentException | IOException | ParseException | JOSEException e) {
+            return toJwtBundle(trustDomain, IOUtils.readFileToString(bundlePath.toFile(), StandardCharsets.UTF_8));
+        } catch (IOException | ParseException e) {
             String error = "Could not load bundle from file: %s";
             throw new JwtBundleException(String.format(error, bundlePath.toString()), e);
         }
     }
 
     /**
-     * Parses a JWT bundle from a byte array.
+     * Parses a JWT bundle from a byte array. The bytes must be a standard RFC 7517 JWKS document.
+     * <p>
+     * Key Types supported are EC and RSA. A key that can't be used is skipped and the others are kept: for example, one
+     * with another key type, an unknown curve, a missing parameter or a point that isn't on its curve. The number of
+     * skipped keys is logged as a warning. If no key can be used, the bundle has no JWT authorities.
      *
      * @param trustDomain a {@link TrustDomain}
      * @param bundleBytes an array of bytes representing the JWT bundle.
      * @return an instance of a {@link JwtBundle}
-     * @throws JwtBundleException if there is an error reading or parsing the file, if a keyId is empty,
-     *                            or if the bundle contains a key type that is not supported
+     * @throws JwtBundleException if the bytes aren't a JWKS document, if a usable key has no key ID or a blank one, or
+     *                            if the Java runtime fails to convert a key, for example because no security provider
+     *                            supports its type
      */
     public static JwtBundle parse(
             TrustDomain trustDomain,
@@ -106,9 +122,8 @@ public final class JwtBundle implements BundleSource<JwtBundle> {
         Objects.requireNonNull(bundleBytes, "bundleBytes must not be null");
 
         try {
-            JWKSet jwkSet = JWKSet.parse(new String(bundleBytes, StandardCharsets.UTF_8));
-            return toJwtBundle(trustDomain, jwkSet);
-        } catch (IllegalArgumentException | ParseException | JOSEException | KeyException e) {
+            return toJwtBundle(trustDomain, new String(bundleBytes, StandardCharsets.UTF_8));
+        } catch (ParseException e) {
             throw new JwtBundleException("Could not parse bundle from bytes", e);
         }
     }
@@ -230,61 +245,97 @@ public final class JwtBundle implements BundleSource<JwtBundle> {
                         keyId, publicKey.getAlgorithm()));
     }
 
-    private static JwtBundle toJwtBundle(TrustDomain trustDomain,
-                                         JWKSet jwkSet)
-            throws JwtBundleException, JOSEException, ParseException, KeyException {
+    // Parses the keys one by one, because JWKSet.parse fails for the whole set when it can't parse one of them. A key
+    // that can't become an EC or RSA public key is skipped. The SPIFFE bundle specification requires it for unknown key
+    // types.
+    private static JwtBundle toJwtBundle(final TrustDomain trustDomain, final String jwks)
+            throws JwtBundleException, ParseException {
 
-        Objects.requireNonNull(trustDomain, "trustDomain must not be null");
-        Objects.requireNonNull(jwkSet, "jwkSet must not be null");
+        // The JSON value null is parsed to a null map.
+        final Map<String, Object> jwkSet = JSONObjectUtils.parse(jwks);
+        final List<Object> keys = jwkSet == null ? null : JSONObjectUtils.getJSONArray(jwkSet, "keys");
+        if (keys == null) {
+            throw new ParseException("Missing required \"keys\" member", 0);
+        }
 
-        final Map<String, PublicKey> authorities = new ConcurrentHashMap<>();
-        for (JWK jwk : jwkSet.getKeys()) {
-            // The SPIFFE bundle spec says JWKs with a key type the client doesn't
-            // understand must be ignored, so they shouldn't fail the whole bundle.
-            if (!isSupportedKeyType(jwk)) {
+        final Map<String, PublicKey> authorities = new HashMap<>();
+        int skipped = 0;
+        for (Object key : keys) {
+            if (!(key instanceof Map)) {
+                throw new ParseException("The \"keys\" JSON array must contain JSON objects only", 0);
+            }
+            @SuppressWarnings("unchecked") final Map<String, Object> jsonObject = (Map<String, Object>) key;
+            final JWK jwk = parseUsableJwk(jsonObject);
+            final PublicKey publicKey = jwk == null ? null : toPublicKey(jwk);
+            if (publicKey == null) {
+                skipped++;
                 continue;
             }
-            String keyId = getKeyId(jwk);
-            PublicKey publicKey = getPublicKey(jwk);
-            authorities.put(keyId, publicKey);
+            authorities.put(getKeyId(jwk), publicKey);
+        }
+
+        if (skipped > 0) {
+            logSkippedKeys(trustDomain, skipped);
         }
         return new JwtBundle(trustDomain, authorities);
     }
 
-    private static boolean isSupportedKeyType(final JWK jwk) {
-        KeyType keyType = jwk.getKeyType();
-        return KeyType.EC.equals(keyType) || KeyType.RSA.equals(keyType);
+    // The key IDs are left out: they are arbitrary strings from the document.
+    private static void logSkippedKeys(final TrustDomain trustDomain, final int skipped) {
+        try {
+            log.log(Level.WARNING, String.format("Skipped %d unusable key(s) in the JWT bundle of trust domain %s",
+                    skipped, trustDomain));
+        } catch (Exception e) {
+            // A log filter or handler of the application failed. That must not reject the bundle, and logging it would
+            // call the same filter or handler again.
+        }
+    }
+
+    // Judges a key without the KeyFactory of a security provider, so whatever fails here is a problem of the key.
+    // Returns null if the key is unusable.
+    private static JWK parseUsableJwk(final Map<String, Object> jsonObject) {
+        try {
+            final JWK jwk = JWK.parse(jsonObject);
+            if (jwk instanceof ECKey) {
+                return hasValidCoordinates(jwk.toECKey()) ? jwk : null;
+            }
+            return jwk instanceof RSAKey ? jwk : null;
+        } catch (ParseException | RuntimeException e) {
+            return null;
+        }
+    }
+
+    // Nimbus has checked the curve equation, but modulo the field prime p, so it accepts x + p in place of x. A valid
+    // point has both coordinates below p.
+    private static boolean hasValidCoordinates(final ECKey ecKey) {
+        final ECParameterSpec curve = ecKey.getCurve().toECParameterSpec();
+        if (curve == null) {
+            return false;
+        }
+        final BigInteger p = ((ECFieldFp) curve.getCurve().getField()).getP();
+        return ecKey.getX().decodeToBigInteger().compareTo(p) < 0
+                && ecKey.getY().decodeToBigInteger().compareTo(p) < 0;
+    }
+
+    // Returns null if the provider rejects the key itself, for example for its RSA modulus or exponent. Any other
+    // failure is a problem of the Java runtime, such as a missing algorithm, and says nothing about the key.
+    private static PublicKey toPublicKey(final JWK jwk) throws JwtBundleException {
+        try {
+            return jwk instanceof ECKey ? jwk.toECKey().toECPublicKey() : jwk.toRSAKey().toRSAPublicKey();
+        } catch (JOSEException | RuntimeException e) {
+            if (e instanceof JOSEException && e.getCause() instanceof InvalidKeySpecException) {
+                return null;
+            }
+            throw new JwtBundleException("Error adding authority of JWKS: could not convert the key", e);
+        }
     }
 
     private static String getKeyId(final JWK jwk) throws JwtBundleException {
-        Objects.requireNonNull(jwk, "jwk must not be null");
         String keyId = jwk.getKeyID();
         if (StringUtils.isBlank(keyId)) {
             throw new JwtBundleException("Error adding authority of JWKS: keyID cannot be empty");
         }
         return keyId;
-    }
-
-    private static PublicKey getPublicKey(final JWK jwk)
-            throws JOSEException, ParseException, KeyException {
-        Objects.requireNonNull(jwk, "jwk must not be null");
-
-        JwtSignatureAlgorithm.Family family =
-                JwtSignatureAlgorithm.Family.parse(jwk.getKeyType().getValue());
-
-        final PublicKey publicKey;
-        switch (family) {
-            case EC:
-                publicKey = ECKey.parse(jwk.toJSONString()).toPublicKey();
-                break;
-            case RSA:
-                publicKey = RSAKey.parse(jwk.toJSONString()).toPublicKey();
-                break;
-            default:
-                throw new KeyException(
-                        String.format("Key Type not supported: %s", jwk.getKeyType().getValue()));
-        }
-        return publicKey;
     }
 
     public TrustDomain getTrustDomain() {
