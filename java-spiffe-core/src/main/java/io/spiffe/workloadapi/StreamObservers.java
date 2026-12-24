@@ -23,7 +23,6 @@ final class StreamObservers {
     private static final Logger log =
             Logger.getLogger(StreamObservers.class.getName());
 
-    private static final String STREAM_IS_COMPLETED = "Workload API stream is completed";
     // PermissionDenied is retryable, but must be reported after an update has been delivered.
     // Terminal API errors fail the watch closed. Cancelled is handled in isErrorNotRetryable: it ends the
     // watch when the client cancelled the call or when it has a cause, such as an exception from the watcher.
@@ -43,6 +42,7 @@ final class StreamObservers {
             final SpiffeWorkloadAPIGrpc.SpiffeWorkloadAPIStub workloadApiAsyncStub) {
 
         return new StreamObserver<Workload.X509SVIDResponse>() {
+            private final StreamLog streamLog = new StreamLog("X.509 context", cancellableContext);
             private boolean updateDelivered;
             private boolean permissionDeniedReported;
 
@@ -61,24 +61,24 @@ final class StreamObservers {
                 updateDelivered = true;
                 permissionDeniedReported = false;
                 retryHandler.reset();
+                streamLog.updateDelivered();
             }
 
             @Override
             public void onError(final Throwable t) {
-                if (!cancellableContext.isCancelled()) {
-                    log.log(Level.SEVERE, "X.509 context observer error", t);
-                }
                 handleWatchX509ContextError(t);
             }
 
             private void handleWatchX509ContextError(final Throwable t) {
                 if (isErrorNotRetryable(t, cancellableContext)) {
+                    streamLog.watchEnded(t);
                     watcher.onError(new X509ContextException("Cancelling X.509 Context watch", t));
                 } else {
+                    streamLog.streamFailed(t);
                     if (updateDelivered && !permissionDeniedReported
                             && Status.fromThrowable(t).getCode() == Status.Code.PERMISSION_DENIED) {
                         permissionDeniedReported = true;
-                        watcher.onError(new X509ContextException("Permission denied for X.509 Context watch", t));
+                        reportDenial(watcher, new X509ContextException("Permission denied for X.509 Context watch", t), streamLog);
                     }
                     handleX509ContextRetry(t);
                 }
@@ -86,7 +86,6 @@ final class StreamObservers {
 
             private void handleX509ContextRetry(Throwable t) {
                 if (retryHandler.shouldRetry()) {
-                    log.log(Level.FINE, "Retrying connecting to Workload API to register X.509 context watcher");
                     boolean retryScheduled = retryHandler.tryScheduleRetry(() ->
                             cancellableContext.run(
                                     () -> workloadApiAsyncStub.fetchX509SVID(newX509SvidRequest(),
@@ -95,13 +94,15 @@ final class StreamObservers {
                         return;
                     }
                 }
+                streamLog.watchEnded(t);
                 watcher.onError(new X509ContextException("Cancelling X.509 Context watch", t));
             }
 
             @Override
             public void onCompleted() {
-                log.info(STREAM_IS_COMPLETED);
-                handleX509ContextRetry(streamCompletedByServer());
+                final EOFException completed = streamCompletedByServer();
+                streamLog.streamCompleted(completed);
+                handleX509ContextRetry(completed);
             }
         };
     }
@@ -113,6 +114,7 @@ final class StreamObservers {
             final SpiffeWorkloadAPIGrpc.SpiffeWorkloadAPIStub workloadApiAsyncStub) {
 
         return new StreamObserver<Workload.X509BundlesResponse>() {
+            private final StreamLog streamLog = new StreamLog("X.509 bundles", cancellableContext);
             private boolean updateDelivered;
             private boolean permissionDeniedReported;
 
@@ -131,24 +133,24 @@ final class StreamObservers {
                 updateDelivered = true;
                 permissionDeniedReported = false;
                 retryHandler.reset();
+                streamLog.updateDelivered();
             }
 
             @Override
             public void onError(final Throwable t) {
-                if (!cancellableContext.isCancelled()) {
-                    log.log(Level.SEVERE, "X.509 bundles observer error", t);
-                }
                 handleWatchX509BundlesError(t);
             }
 
             private void handleWatchX509BundlesError(final Throwable t) {
                 if (isErrorNotRetryable(t, cancellableContext)) {
+                    streamLog.watchEnded(t);
                     watcher.onError(new X509BundleException("Cancelling X.509 bundles watch", t));
                 } else {
+                    streamLog.streamFailed(t);
                     if (updateDelivered && !permissionDeniedReported
                             && Status.fromThrowable(t).getCode() == Status.Code.PERMISSION_DENIED) {
                         permissionDeniedReported = true;
-                        watcher.onError(new X509BundleException("Permission denied for X.509 bundles watch", t));
+                        reportDenial(watcher, new X509BundleException("Permission denied for X.509 bundles watch", t), streamLog);
                     }
                     handleX509BundlesRetry(t);
                 }
@@ -156,7 +158,6 @@ final class StreamObservers {
 
             private void handleX509BundlesRetry(Throwable t) {
                 if (retryHandler.shouldRetry()) {
-                    log.log(Level.FINE, "Retrying connecting to Workload API to register X.509 bundles watcher");
                     boolean retryScheduled = retryHandler.tryScheduleRetry(() ->
                             cancellableContext.run(
                                     () -> workloadApiAsyncStub.fetchX509Bundles(newX509BundlesRequest(),
@@ -165,13 +166,15 @@ final class StreamObservers {
                         return;
                     }
                 }
+                streamLog.watchEnded(t);
                 watcher.onError(new X509BundleException("Cancelling X.509 bundles watch", t));
             }
 
             @Override
             public void onCompleted() {
-                log.info(STREAM_IS_COMPLETED);
-                handleX509BundlesRetry(streamCompletedByServer());
+                final EOFException completed = streamCompletedByServer();
+                streamLog.streamCompleted(completed);
+                handleX509BundlesRetry(completed);
             }
         };
     }
@@ -182,6 +185,7 @@ final class StreamObservers {
             final Context.CancellableContext cancellableContext,
             final SpiffeWorkloadAPIGrpc.SpiffeWorkloadAPIStub workloadApiAsyncStub) {
         return new StreamObserver<Workload.JWTBundlesResponse>() {
+            private final StreamLog streamLog = new StreamLog("JWT bundles", cancellableContext);
             private boolean updateDelivered;
             private boolean permissionDeniedReported;
 
@@ -200,24 +204,24 @@ final class StreamObservers {
                 updateDelivered = true;
                 permissionDeniedReported = false;
                 retryHandler.reset();
+                streamLog.updateDelivered();
             }
 
             @Override
             public void onError(final Throwable t) {
-                if (!cancellableContext.isCancelled()) {
-                    log.log(Level.SEVERE, "JWT observer error", t);
-                }
                 handleWatchJwtBundleError(t);
             }
 
             private void handleWatchJwtBundleError(final Throwable t) {
                 if (isErrorNotRetryable(t, cancellableContext)) {
+                    streamLog.watchEnded(t);
                     watcher.onError(new JwtBundleException("Cancelling JWT Bundles watch", t));
                 } else {
+                    streamLog.streamFailed(t);
                     if (updateDelivered && !permissionDeniedReported
                             && Status.fromThrowable(t).getCode() == Status.Code.PERMISSION_DENIED) {
                         permissionDeniedReported = true;
-                        watcher.onError(new JwtBundleException("Permission denied for JWT Bundles watch", t));
+                        reportDenial(watcher, new JwtBundleException("Permission denied for JWT Bundles watch", t), streamLog);
                     }
                     handleJwtBundleRetry(t);
                 }
@@ -225,7 +229,6 @@ final class StreamObservers {
 
             private void handleJwtBundleRetry(Throwable t) {
                 if (retryHandler.shouldRetry()) {
-                    log.log(Level.FINE, "Retrying connecting to Workload API to register JWT Bundles watcher");
                     boolean retryScheduled = retryHandler.tryScheduleRetry(() ->
                             cancellableContext.run(() -> workloadApiAsyncStub.fetchJWTBundles(newJwtBundlesRequest(),
                                     this)));
@@ -233,13 +236,15 @@ final class StreamObservers {
                         return;
                     }
                 }
+                streamLog.watchEnded(t);
                 watcher.onError(new JwtBundleException("Cancelling JWT Bundles watch", t));
             }
 
             @Override
             public void onCompleted() {
-                log.info(STREAM_IS_COMPLETED);
-                handleJwtBundleRetry(streamCompletedByServer());
+                final EOFException completed = streamCompletedByServer();
+                streamLog.streamCompleted(completed);
+                handleJwtBundleRetry(completed);
             }
         };
     }
@@ -251,6 +256,17 @@ final class StreamObservers {
     // when the watch cannot be retried.
     private static EOFException streamCompletedByServer() {
         return new EOFException("Workload API stream was completed by the server");
+    }
+
+    // The watch is retried after a denial is reported, unless the watcher throws. That ends the watch, so it is logged
+    // before the exception propagates.
+    private static void reportDenial(final Watcher<?> watcher, final Exception denial, final StreamLog streamLog) {
+        try {
+            watcher.onError(denial);
+        } catch (Throwable e) {
+            streamLog.watchEnded(denial.getCause());
+            throw e;
+        }
     }
 
     // A Cancelled status sent by the server, for example when it resets the stream, has no cause and is retried;
@@ -273,5 +289,59 @@ final class StreamObservers {
 
     private static Workload.JWTBundlesRequest newJwtBundlesRequest() {
         return Workload.JWTBundlesRequest.newBuilder().build();
+    }
+
+    // Logs the failures of one watch: a WARNING for each cause of an outage, FINE when a cause repeats, and INFO when an
+    // update is delivered again. The cause is the status code, or the completion of the stream by the server. SEVERE is
+    // only for a watch that ends. Nothing is logged once the client has cancelled the watch. The callbacks of a watch
+    // run one after another, so its state isn't synchronized.
+    private static final class StreamLog {
+
+        private final String watchName;
+        private final Context.CancellableContext cancellableContext;
+        // The causes logged since the last update.
+        private final Set<Status.Code> loggedCodes = EnumSet.noneOf(Status.Code.class);
+        private boolean completionLogged;
+
+        StreamLog(final String watchName, final Context.CancellableContext cancellableContext) {
+            this.watchName = watchName;
+            this.cancellableContext = cancellableContext;
+        }
+
+        void streamFailed(final Throwable t) {
+            streamLost(loggedCodes.add(Status.fromThrowable(t).getCode()), t);
+        }
+
+        void streamCompleted(final Throwable t) {
+            streamLost(!completionLogged, t);
+            completionLogged = true;
+        }
+
+        // Logged before a retry is scheduled, so it must not say that the watch reconnects.
+        private void streamLost(final boolean newCause, final Throwable t) {
+            if (newCause) {
+                log(Level.WARNING, "stream lost. Repeated failures with the same cause are logged at FINE", t);
+            } else {
+                log(Level.FINE, "stream lost again", t);
+            }
+        }
+
+        void updateDelivered() {
+            if (completionLogged || !loggedCodes.isEmpty()) {
+                completionLogged = false;
+                loggedCodes.clear();
+                log(Level.INFO, "stream recovered", null);
+            }
+        }
+
+        void watchEnded(final Throwable t) {
+            log(Level.SEVERE, "watch ended, no further updates will arrive", t);
+        }
+
+        private void log(final Level level, final String message, final Throwable t) {
+            if (!cancellableContext.isCancelled()) {
+                LogGuard.run(() -> log.log(level, watchName + " " + message, t));
+            }
+        }
     }
 }

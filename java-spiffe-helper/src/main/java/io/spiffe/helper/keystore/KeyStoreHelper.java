@@ -132,7 +132,7 @@ public class KeyStoreHelper implements Closeable {
                     }
                     countDown();
                     closed = true;
-                    log.info("KeyStoreHelper is closed");
+                    runLogCall(() -> log.info("KeyStoreHelper is closed"));
                 }
             }
         }
@@ -184,7 +184,7 @@ public class KeyStoreHelper implements Closeable {
 
             @Override
             public void onError(Throwable e) {
-                log.log(Level.SEVERE, e.getMessage());
+                runLogCall(() -> log.log(Level.SEVERE, e.getMessage()));
                 // The Workload API client reports errors on its own threads, so throwing here would not reach the
                 // caller of run. Record the error so that run fails with it once the latch is released.
                 if (countDownLatch.getCount() > 0) {
@@ -229,7 +229,18 @@ public class KeyStoreHelper implements Closeable {
 
         trustStore.replaceAuthorityEntries(authorityEntries);
 
-        log.log(Level.INFO, "Stored X.509 context update in Java KeyStore");
+        runLogCall(() -> log.log(Level.INFO, "Stored X.509 context update in Java KeyStore"));
+    }
+
+    // Drops an exception that a java.util.logging filter or handler throws, which would otherwise end the watch. The
+    // Workload API client does the same with a class that isn't public. A handler written in Kotlin or Scala can throw a
+    // checked exception. An Error is not caught.
+    private static void runLogCall(final Runnable logCall) {
+        try {
+            logCall.run();
+        } catch (Exception e) {
+            // Dropped: logging it would call the same filter or handler again.
+        }
     }
 
     private List<X509Certificate> sortedAuthorities(X509Bundle bundle) throws KeyStoreException {

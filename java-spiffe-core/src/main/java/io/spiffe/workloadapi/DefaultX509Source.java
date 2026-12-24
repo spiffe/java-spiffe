@@ -247,8 +247,10 @@ public final class DefaultX509Source implements X509Source {
         workloadApiClient.watchX509Context(new Watcher<X509Context>() {
             @Override
             public void onUpdate(final X509Context update) {
-                String spiffeIds = update.getX509Svids().stream().map(s -> s.getSpiffeId().toString()).collect(Collectors.joining(", "));
-                log.log(Level.INFO, String.format("Received X509Context update: %s", spiffeIds));
+                LogGuard.run(() -> {
+                    String spiffeIds = update.getX509Svids().stream().map(s -> s.getSpiffeId().toString()).collect(Collectors.joining(", "));
+                    log.log(Level.INFO, String.format("Received X509Context update: %s", spiffeIds));
+                });
                 try {
                     setX509Context(update);
                 } catch (RuntimeException e) {
@@ -263,9 +265,9 @@ public final class DefaultX509Source implements X509Source {
             @Override
             public void onError(final Throwable error) {
                 if (closed) {
-                    log.log(Level.FINE, "X509Context watch ended after the source was closed", error);
+                    LogGuard.run(() -> log.log(Level.FINE, "X509Context watch ended after the source was closed", error));
                 } else {
-                    log.log(Level.SEVERE, "Error in X509Context watcher", error);
+                    LogGuard.run(() -> log.log(Level.SEVERE, "Error in X509Context watcher", error));
                 }
                 // An error before the first update fails the initialization. After that, the current SVID and
                 // bundles are kept: throwing here would escape the gRPC stream observer and cancel the watch, so
