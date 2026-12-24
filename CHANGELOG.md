@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Security
+
+* Hardening: a JWT-SVID fetch in progress in `CachedJwtSource` no longer blocks bundle updates, bundle lookups or cached JWT-SVIDs, and `close()` waits for it only up to its documented bound. Previously, a bundle update that had already arrived was applied only after the fetch, so lookups between fetches could return the previous bundles. A fetch that is unanswered when the source closes throws `IllegalStateException` when it ends. Fetches still run one at a time, without a deadline ([#571](https://github.com/spiffe/java-spiffe/pull/571)).
+
 ## [0.10.1] - 2026-12-17
 
 ### Fixed

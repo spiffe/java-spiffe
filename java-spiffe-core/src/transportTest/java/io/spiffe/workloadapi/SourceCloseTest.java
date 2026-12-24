@@ -24,6 +24,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.logging.Handler;
 import java.util.logging.Level;
@@ -42,6 +43,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class SourceCloseTest {
 
     private static final Duration INIT_TIMEOUT = Duration.ofSeconds(10);
+    // The bound documented on DefaultWorkloadApiClient.close()
+    private static final Duration CLOSE_BOUND = Duration.ofSeconds(6);
 
     enum SourceKind {
         X509(DefaultX509Source.class),
@@ -199,7 +202,7 @@ class SourceCloseTest {
     }
 
     // A JWT-SVID lookup that passed the closed check before close() and then finds its cache entry stale must not
-    // fetch under the source's lock once close() has begun: a getter and another close() would wait behind the call.
+    // fetch once close() has begun, and doesn't hold up a getter or another close().
     @Test
     void cachedJwtSource_staleLookupResumedDuringClose_failsWithoutFetching() throws Exception {
         WorkloadApiServer server = startServer();
@@ -216,7 +219,7 @@ class SourceCloseTest {
         CountDownLatch resumeLookup = new CountDownLatch(1);
         resources.add(resumeLookup::countDown);
         source.setClock(new PausingClock(lookupPaused, resumeLookup));
-        // A fetch that reaches the server isn't answered, so one made under the lock would hold it.
+        // A fetch that reaches the server isn't answered, so the lookup would hang instead of failing.
         CountDownLatch releaseFetches = new CountDownLatch(1);
         resources.add(releaseFetches::countDown);
         server.holdJwtSvidRequests(releaseFetches);
@@ -275,6 +278,88 @@ class SourceCloseTest {
         assertNoWorkerErrors();
         assertClosed(server, transport);
         log.assertOneCancellationBelowSevere();
+    }
+
+    // An agent that never answers a fetch delays close() at most up to the bound of the owned client's close(). That
+    // ends the fetch, and the callers waiting for it then fail without a request of their own.
+    @Test
+    void cachedJwtSource_closeDuringHungFetch_returnsWithinTheBoundAndEndsEveryFetch() throws Exception {
+        WorkloadApiServer server = startServer();
+        ClientTransport transport = registerTransport(server);
+        CachedJwtSource source = (CachedJwtSource) SourceKind.CACHED_JWT.newSource(server.address().toString(), null);
+        resources.add(source);
+        server.awaitOpenStreams(1, Duration.ofSeconds(5));
+        CountDownLatch releaseFetches = new CountDownLatch(1);
+        resources.add(releaseFetches::countDown);
+        server.holdJwtSvidRequests(releaseFetches);
+
+        List<Throwable> fetchErrors = new CopyOnWriteArrayList<>();
+        List<Thread> fetches = new ArrayList<>();
+        fetches.add(startFetch(source, "audience", fetchErrors));
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (server.jwtSvidRequests() == 0 && System.nanoTime() - deadline < 0) {
+            Thread.sleep(5);
+        }
+        assertEquals(1, server.jwtSvidRequests(), "the fetch didn't reach the server");
+        for (String audience : new String[]{"audience", "other"}) {
+            Thread waiting = startFetch(source, audience, fetchErrors);
+            awaitBlocked(waiting);
+            fetches.add(waiting);
+        }
+
+        // The client's shutdown is held only until the second close() has returned.
+        CountDownLatch closeHeld = new CountDownLatch(1);
+        CountDownLatch releaseClose = new CountDownLatch(1);
+        resources.add(releaseClose::countDown);
+        transport.holdChannelClose(closeHeld, releaseClose);
+        AtomicLong closeNanos = new AtomicLong();
+        Thread closer = start(() -> {
+            long start = System.nanoTime();
+            source.close();
+            closeNanos.set(System.nanoTime() - start);
+            return null;
+        });
+        assertTrue(closeHeld.await(5, TimeUnit.SECONDS), "close() didn't reach the client's shutdown");
+        Thread secondCloser = start(() -> {
+            source.close();
+            return null;
+        });
+        assertFinishesWithoutBlocking(secondCloser, closer, "second close()");
+        releaseClose.countDown();
+
+        closer.join(CLOSE_BOUND.plusSeconds(2).toMillis());
+        assertFalse(closer.isAlive(), "close() didn't return: " + closer.getState());
+        assertTrue(closeNanos.get() < CLOSE_BOUND.plusMillis(500).toNanos(),
+                "close() took " + Duration.ofNanos(closeNanos.get()));
+        for (Thread fetch : fetches) {
+            fetch.join(TimeUnit.SECONDS.toMillis(5));
+            assertFalse(fetch.isAlive(), "a fetch didn't end with the client: " + fetch.getState());
+        }
+        assertEquals(3, fetchErrors.size(), "fetch errors: " + fetchErrors);
+        for (Throwable error : fetchErrors) {
+            assertTrue(error instanceof IllegalStateException, "fetch error: " + error);
+        }
+        assertEquals(1, server.jwtSvidRequests(), "requests");
+        assertTrue(transport.onlyChannel().isTerminated(), "channel not terminated");
+    }
+
+    private Thread startFetch(CachedJwtSource source, String audience, List<Throwable> errors) {
+        return start(() -> {
+            try {
+                source.fetchJwtSvid(audience);
+            } catch (Throwable e) {
+                errors.add(e);
+            }
+            return null;
+        });
+    }
+
+    private static void awaitBlocked(Thread thread) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (thread.getState() != Thread.State.BLOCKED && System.nanoTime() - deadline < 0) {
+            Thread.sleep(5);
+        }
+        assertEquals(Thread.State.BLOCKED, thread.getState(), "expected the call to wait for the fetch");
     }
 
     // Pauses the first reading until released, and reads a year ahead from then on.
