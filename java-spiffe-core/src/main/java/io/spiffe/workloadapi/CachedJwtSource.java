@@ -29,6 +29,9 @@ import static io.spiffe.workloadapi.internal.ThreadUtils.await;
  * Represents a source of SPIFFE JWT SVIDs and JWT bundles maintained via the Workload API.
  * The JWT SVIDs are cached and fetchJwtSvid methods return from cache
  * checking that the JWT SVID has still at least half of its lifetime.
+ * <p>
+ * Fetches run one at a time and have no deadline, so a call that the cache can't serve can block until the Workload API
+ * answers it and any fetch it waits for. With a client supplied by the caller, that is so even after {@link #close()}.
  */
 public class CachedJwtSource implements JwtSource {
 
@@ -52,6 +55,13 @@ public class CachedJwtSource implements JwtSource {
     // true when this source created the client and is therefore responsible for closing it
     private final boolean ownsClient;
     private volatile boolean closed;
+    // Held while a fetch waits for the Workload API, which can be indefinitely, so nothing but a fetch may take it.
+    private final Object fetchLock = new Object();
+    // Guards the bundles, the closed flag and adding to the cache. A fetch takes it while it holds fetchLock, never the
+    // other way around, and never runs the client's code with it held, the methods of a returned list included. It isn't
+    // the source's monitor: an application that synchronizes on the source and waits for fetchLock would deadlock with
+    // the fetch.
+    private final Object stateLock = new Object();
     private Clock clock;
 
     // private constructor
@@ -152,7 +162,7 @@ public class CachedJwtSource implements JwtSource {
      * @return a {@link JwtSvid}
      * @throws JwtSvidException      if there is an error fetching the JWT SVID, or if the SVID picker returns null
      *                               or throws
-     * @throws IllegalStateException if the source is closed
+     * @throws IllegalStateException if the source is closed, or is closed before the Workload API answers the fetch
      */
     @Override
     public JwtSvid fetchJwtSvid(final String audience, final String... extraAudiences) throws JwtSvidException {
@@ -173,7 +183,7 @@ public class CachedJwtSource implements JwtSource {
      * @return a {@link JwtSvid}
      * @throws JwtSvidException      if there is an error fetching the JWT SVID, or if the SVID picker returns null
      *                               or throws
-     * @throws IllegalStateException if the source is closed
+     * @throws IllegalStateException if the source is closed, or is closed before the Workload API answers the fetch
      */
     @Override
     public JwtSvid fetchJwtSvid(final SpiffeId subject, final String audience, final String... extraAudiences)
@@ -190,7 +200,7 @@ public class CachedJwtSource implements JwtSource {
      * returned from cache if they have still at least half of their lifetime.
      *
      * @return a list of {@link JwtSvid}s
-     * @throws IllegalStateException if the source is closed
+     * @throws IllegalStateException if the source is closed, or is closed before the Workload API answers the fetch
      */
     @Override
     public List<JwtSvid> fetchJwtSvids(final String audience, final String... extraAudiences) throws JwtSvidException {
@@ -206,7 +216,7 @@ public class CachedJwtSource implements JwtSource {
      * returned from cache if they have still at least half of their lifetime.
      *
      * @return a list of {@link JwtSvid}s
-     * @throws IllegalStateException if the source is closed
+     * @throws IllegalStateException if the source is closed, or is closed before the Workload API answers the fetch
      */
     @Override
     public List<JwtSvid> fetchJwtSvids(final SpiffeId subject, final String audience, final String... extraAudiences)
@@ -243,12 +253,15 @@ public class CachedJwtSource implements JwtSource {
      * close. Closing the client waits for its connection to close, within the bound documented on
      * {@link DefaultWorkloadApiClient#close()}. Meanwhile, other source methods already throw, and calling
      * {@code close()} again returns without waiting.
+     * <p>
+     * A JWT SVID fetch that the Workload API hasn't answered when the source is closed throws an
+     * {@link IllegalStateException} when it ends. Closing a client that this source created ends it.
      */
     @Override
     public void close() {
         // Only the first call closes the client, and it does so without the lock, which the other methods take:
         // closing the client can wait for its channel.
-        synchronized (this) {
+        synchronized (stateLock) {
             if (closed) {
                 return;
             }
@@ -279,29 +292,47 @@ public class CachedJwtSource implements JwtSource {
         }
 
         // even using ConcurrentHashMap, there is a possibility of multiple threads trying to fetch new JWT SVIDs at the same time.
-        synchronized (this) {
-            // The source may have been closed since the caller checked: close() doesn't hold the lock while it closes
-            // the client, and a fetch now would hold the lock, and keep getters and close() waiting, until it ends.
-            if (closed) {
-                throw new IllegalStateException("JWT SVID source is closed");
-            }
+        synchronized (fetchLock) {
             // Check again if the jwtSvids map contains the cacheKey, and return the entry if it exists and the JWT SVID has not passed its half lifetime.
             // If it does not exist or the JWT-SVID has passed half its lifetime, call the Workload API to fetch new JWT-SVIDs,
             // add them to the cache map, and return the list of JWT-SVIDs.
             svidList = jwtSvids.get(cacheKey);
-            if (isFresh(svidList)) {
+            final boolean fresh = isFresh(svidList);
+            // The source may have been closed since the caller checked, while this thread waited for another fetch or
+            // read the cache. close() can still come between this check and the call to the client. That is harmless:
+            // as with any fetch in progress at that point, the result is neither cached nor returned.
+            if (isClosed()) {
+                throw new IllegalStateException("JWT SVID source is closed");
+            }
+            if (fresh) {
                 return svidList;
             }
 
-            if (cacheKey.left == null) {
-                svidList = workloadApiClient.fetchJwtSvids(audience, extraAudiences);
-            } else {
-                svidList = workloadApiClient.fetchJwtSvids(cacheKey.left, audience, extraAudiences);
+            final boolean empty;
+            try {
+                if (cacheKey.left == null) {
+                    svidList = workloadApiClient.fetchJwtSvids(audience, extraAudiences);
+                } else {
+                    svidList = workloadApiClient.fetchJwtSvids(cacheKey.left, audience, extraAudiences);
+                }
+                empty = svidList == null || svidList.isEmpty();
+            } catch (JwtSvidException | RuntimeException e) {
+                // close() doesn't wait for this fetch, and closing an owned client makes it fail.
+                if (isClosed()) {
+                    throw new IllegalStateException("JWT SVID source is closed", e);
+                }
+                throw e;
             }
-            if (svidList == null || svidList.isEmpty()) {
-                throw new JwtSvidException("Workload API returned empty JWT SVID list");
+            // The check and the put are atomic with close(), so that nothing is cached or returned after it.
+            synchronized (stateLock) {
+                if (closed) {
+                    throw new IllegalStateException("JWT SVID source is closed");
+                }
+                if (empty) {
+                    throw new JwtSvidException("Workload API returned empty JWT SVID list");
+                }
+                jwtSvids.put(cacheKey, svidList);
             }
-            jwtSvids.put(cacheKey, svidList);
             return svidList;
         }
     }
@@ -410,13 +441,13 @@ public class CachedJwtSource implements JwtSource {
     }
 
     private void setJwtBundleSet(final JwtBundleSet update) {
-        synchronized (this) {
+        synchronized (stateLock) {
             this.bundles = update;
         }
     }
 
     private boolean isClosed() {
-        synchronized (this) {
+        synchronized (stateLock) {
             return closed;
         }
     }
@@ -444,5 +475,10 @@ public class CachedJwtSource implements JwtSource {
         Objects.requireNonNull(svids, "svids must not be null");
         ImmutablePair<SpiffeId, Set<String>> cacheKey = new ImmutablePair<>(subject, new HashSet<>(audiences));
         jwtSvids.put(cacheKey, new ArrayList<>(svids));
+    }
+
+    // Visible for testing only: the cache can't be read through the public methods once the source is closed.
+    List<JwtSvid> getCachedJwtSvidsForTest(SpiffeId subject, Set<String> audiences) {
+        return jwtSvids.get(new ImmutablePair<>(subject, audiences));
     }
 }
