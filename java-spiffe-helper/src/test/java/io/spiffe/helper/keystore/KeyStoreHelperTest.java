@@ -17,12 +17,15 @@ import org.apache.commons.lang3.RandomStringUtils;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.MockedStatic;
 import uk.org.webcompere.systemstubs.environment.EnvironmentVariables;
 
+import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -36,15 +39,26 @@ import java.security.UnrecoverableKeyException;
 import java.security.cert.Certificate;
 import java.security.cert.CertificateException;
 import java.security.cert.X509Certificate;
+import java.time.Duration;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.logging.Filter;
+import java.util.logging.Handler;
+import java.util.logging.Logger;
+import java.util.logging.SimpleFormatter;
+import java.util.logging.StreamHandler;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -472,6 +486,68 @@ class KeyStoreHelperTest {
             assertEquals("Error running KeyStoreHelper", e.getMessage());
             assertEquals("Testing exception", e.getCause().getCause().getMessage());
         }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void testRun_throwingLogging_storesTheUpdateAndCloses(boolean fromFilter) throws Exception {
+        KeyStoreHelper.KeyStoreOptions options = getKeyStoreValidOptions(workloadApiClient);
+
+        runWithThrowingLogging(fromFilter, () -> {
+            try (KeyStoreHelper helper = KeyStoreHelper.create(options)) {
+                helper.run(false);
+            }
+        });
+
+        checkPrivateKeyEntry(keyStoreFilePath, "keystore123", "keypass123", KeyStoreType.getDefaultType(), "other_alias");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void testRun_throwingLogging_reportsTheWatchError(boolean fromFilter) throws Exception {
+        KeyStoreHelper.KeyStoreOptions options = getKeyStoreValidOptions(newAsyncErrorClient());
+
+        runWithThrowingLogging(fromFilter, () -> {
+            try (KeyStoreHelper helper = KeyStoreHelper.create(options)) {
+                KeyStoreHelperException e = assertTimeoutPreemptively(Duration.ofSeconds(5),
+                        () -> assertThrows(KeyStoreHelperException.class, () -> helper.run(true)));
+                assertEquals("Testing exception", e.getCause().getCause().getMessage());
+            }
+        });
+    }
+
+    // Runs the code while every log call of KeyStoreHelper throws: an unchecked exception from a filter, or a checked
+    // one from a handler, as Kotlin or Scala code can.
+    private static void runWithThrowingLogging(boolean fromFilter, Executable code) {
+        Logger logger = Logger.getLogger(KeyStoreHelper.class.getName());
+        AtomicInteger thrown = new AtomicInteger();
+        Filter filter = record -> {
+            thrown.incrementAndGet();
+            if (fromFilter) {
+                throw new IllegalStateException("logging failed");
+            }
+            throw KeyStoreHelperTest.<RuntimeException>unchecked(new IOException("logging failed"));
+        };
+        // A handler throws from its own filter when publish checks it.
+        Handler handler = new StreamHandler(new ByteArrayOutputStream(), new SimpleFormatter());
+        handler.setFilter(filter);
+        if (fromFilter) {
+            logger.setFilter(filter);
+        } else {
+            logger.addHandler(handler);
+        }
+        try {
+            assertDoesNotThrow(code);
+        } finally {
+            logger.setFilter(null);
+            logger.removeHandler(handler);
+        }
+        assertTrue(thrown.get() > 0, "nothing was logged");
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <E extends Throwable> E unchecked(Throwable t) throws E {
+        throw (E) t;
     }
 
     @Test
