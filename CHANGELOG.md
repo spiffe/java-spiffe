@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Security
+
+* Hardening: `JwtBundle.parse` and `JwtBundle.load` now skip unusable EC and RSA keys instead of rejecting the entire update. This allows authority removals to take effect even when another key is unusable. A bundle with no usable keys contains no authorities. Skipped keys are reported in a warning ([#575](https://github.com/spiffe/java-spiffe/pull/575)).
+
 ## [0.10.1] - 2026-12-17
 
 ### Fixed
