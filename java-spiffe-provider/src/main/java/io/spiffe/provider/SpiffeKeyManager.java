@@ -18,10 +18,16 @@ import static io.spiffe.provider.SpiffeProviderConstants.DEFAULT_ALIAS;
  * Represents an X.509 key manager for the SPIFFE provider.
  * <p>
  * Provides the chain of X.509 certificates and the private key to be used in secure socket negotiations.
+ * <p>
+ * An alias returned by a {@code choose...Alias} method stands for the SVID that was current at that moment: the private
+ * key and the certificate chain read with that same {@code String} instance belong to it, even if the SVID rotates in
+ * between. After both have been read, and for any other alias equal to {@link SpiffeProviderConstants#DEFAULT_ALIAS},
+ * the current SVID is used.
  */
 public final class SpiffeKeyManager extends X509ExtendedKeyManager {
 
     private final X509SvidSource x509SvidSource;
+    final ChosenSvids chosenSvids = new ChosenSvids();
 
     /**
      * Constructor.
@@ -41,11 +47,11 @@ public final class SpiffeKeyManager extends X509ExtendedKeyManager {
      */
     @Override
     public X509Certificate[] getCertificateChain(final String alias) {
+        chosenSvids.releaseDropped();
         if (!Objects.equals(alias, DEFAULT_ALIAS)) {
             return new X509Certificate[0];
         }
-        final X509Svid x509Svid = x509SvidSource.getX509Svid();
-        return x509Svid.getChainArray();
+        return getSvid(alias, ChosenSvids.Part.CERTIFICATE_CHAIN).getChainArray();
     }
 
     /**
@@ -57,13 +63,13 @@ public final class SpiffeKeyManager extends X509ExtendedKeyManager {
      */
     @Override
     public PrivateKey getPrivateKey(final String alias) {
+        chosenSvids.releaseDropped();
         // if the alias specified is not the alias handled by the current KeyManager, return null
         if (!Objects.equals(alias, DEFAULT_ALIAS)) {
             return null;
         }
 
-        final X509Svid x509Svid = x509SvidSource.getX509Svid();
-        return x509Svid.getPrivateKey();
+        return getSvid(alias, ChosenSvids.Part.PRIVATE_KEY).getPrivateKey();
     }
 
 
@@ -74,12 +80,12 @@ public final class SpiffeKeyManager extends X509ExtendedKeyManager {
 
     @Override
     public String chooseClientAlias(final String[] keyTypes, final Principal[] issuers, final Socket socket) {
-        return getAlias(keyTypes);
+        return chooseAlias(keyTypes);
     }
 
     @Override
     public String chooseEngineClientAlias(final String[] keyTypes, final Principal[] issuers, final SSLEngine sslEngine) {
-        return getAlias(keyTypes);
+        return chooseAlias(keyTypes);
     }
 
     @Override
@@ -89,28 +95,37 @@ public final class SpiffeKeyManager extends X509ExtendedKeyManager {
 
     @Override
     public String chooseEngineServerAlias(final String keyType, final Principal[] issuers, final SSLEngine sslEngine) {
-        return getAlias(keyType);
+        return chooseAlias(keyType);
     }
 
     @Override
     public String chooseServerAlias(final String keyType, final Principal[] issuers, final Socket socket) {
-        return getAlias(keyType);
+        return chooseAlias(keyType);
     }
 
-    // If the algorithm of the PrivateKey is supported (is in the list of keyTypes), then returns
-    // the ALIAS handled by the current KeyManager, if it's not supported returns null
-    private String getAlias(final String... keyTypes) {
+    // If the algorithm of the SVID's private key is one of the key types, returns an alias that stands for that SVID.
+    // Otherwise returns null.
+    private String chooseAlias(final String... keyTypes) {
+        chosenSvids.releaseDropped();
         final X509Svid x509Svid = x509SvidSource.getX509Svid();
-
-        final String privateKeyAlgorithm = x509Svid.getPrivateKey().getAlgorithm();
-        if (Arrays.asList(keyTypes).contains(privateKeyAlgorithm)) {
-            return DEFAULT_ALIAS;
-        }
-        return null;
+        return isSupported(x509Svid, keyTypes) ? chosenSvids.choose(x509Svid) : null;
     }
 
     private String[] getAliases(final String keyType) {
-        final String alias = getAlias(keyType);
+        chosenSvids.releaseDropped();
+        final String alias = isSupported(x509SvidSource.getX509Svid(), keyType) ? DEFAULT_ALIAS : null;
         return new String[]{alias};
+    }
+
+    private static boolean isSupported(final X509Svid x509Svid, final String... keyTypes) {
+        return Arrays.asList(keyTypes).contains(x509Svid.getPrivateKey().getAlgorithm());
+    }
+
+    // Returns the SVID that the alias was chosen for, or the current one.
+    private X509Svid getSvid(final String alias, final ChosenSvids.Part part) {
+        // Also read for a chosen alias: the handshake has to fail if the source has no SVID anymore, or was closed.
+        final X509Svid current = Objects.requireNonNull(x509SvidSource.getX509Svid(), "the source has no X.509 SVID");
+        final X509Svid chosen = chosenSvids.read(alias, part);
+        return chosen != null ? chosen : current;
     }
 }
