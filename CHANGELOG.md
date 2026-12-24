@@ -2,9 +2,14 @@
 
 ## [Unreleased]
 
+### Changed
+
+* Log a lost Workload API stream at `WARNING` once per outage and cause (the gRPC status code), instead of a `SEVERE` stack trace for every attempt. Repeated failures are logged at `FINE` and the recovery at `INFO`. A stream that the server completes, until now logged at `INFO`, counts as lost. An error that ends the watch is still logged at `SEVERE`. If you alert on `SEVERE` to detect a lost agent, also alert on `WARNING` from `io.spiffe.workloadapi.StreamObservers`. It isn't repeated while the agent stays down ([#572](https://github.com/spiffe/java-spiffe/pull/572)).
+
 ### Fixed
 
 * Keep updates arriving when `ClientOptions.executorService` is a small fixed pool. Over `unix:`, each reconnect or failed connection attempt could occupy another of its threads, up to two per CPU core. Once none was left for callbacks, updates stopped without an error, and sources kept serving their last SVID and bundles. Each client now occupies one thread for its connection, so a pool of two is enough for one client. The default executor wasn't affected.
+* Keep Workload API watches running when a `java.util.logging` filter or handler throws an `Exception` while the client, a source or `KeyStoreHelper` logs. The exception used to end the watch, often without calling `Watcher.onError`, so `DefaultX509Source`, `DefaultJwtSource` and `CachedJwtSource` kept serving their last SVID or bundles, and `newSource()` without a timeout could block forever. It could also make `DefaultWorkloadApiClient.close()` throw. An exception thrown by a `Watcher` still ends its watch ([#572](https://github.com/spiffe/java-spiffe/pull/572)).
 
 ## [0.10.1] - 2026-12-17
 

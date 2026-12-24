@@ -386,7 +386,7 @@ public class CachedJwtSource implements JwtSource {
         workloadApiClient.watchJwtBundles(new Watcher<JwtBundleSet>() {
             @Override
             public void onUpdate(final JwtBundleSet update) {
-                log.log(Level.INFO, "Received JwtBundleSet update");
+                LogGuard.run(() -> log.log(Level.INFO, "Received JwtBundleSet update"));
                 setJwtBundleSet(update);
                 done.countDown();
             }
@@ -394,9 +394,9 @@ public class CachedJwtSource implements JwtSource {
             @Override
             public void onError(final Throwable error) {
                 if (closed) {
-                    log.log(Level.FINE, "JwtBundleSet watch ended after the source was closed", error);
+                    LogGuard.run(() -> log.log(Level.FINE, "JwtBundleSet watch ended after the source was closed", error));
                 } else {
-                    log.log(Level.SEVERE, "Error in JwtBundleSet watcher", error);
+                    LogGuard.run(() -> log.log(Level.SEVERE, "Error in JwtBundleSet watcher", error));
                 }
                 // An error before the first update fails the initialization. After that, the current bundles
                 // are kept: throwing here would escape the gRPC stream observer and cancel the watch, so later

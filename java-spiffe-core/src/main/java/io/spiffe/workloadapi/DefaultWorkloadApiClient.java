@@ -67,6 +67,9 @@ import static org.apache.commons.lang3.StringUtils.EMPTY;
  * {@code CANCELLED} cause. A watch that is waiting to retry has its pending retry cancelled and normally
  * reports nothing. A retry that is already running when the client is closed can still report a
  * {@code CANCELLED} error.
+ * <p>
+ * An {@link Exception} that a {@code java.util.logging} filter or handler throws when the client logs doesn't affect
+ * its watches, but a filter or handler that blocks also blocks the watch that is logging.
  */
 public final class DefaultWorkloadApiClient implements WorkloadApiClient {
 
@@ -415,7 +418,7 @@ public final class DefaultWorkloadApiClient implements WorkloadApiClient {
      */
     @Override
     public void close() {
-        log.log(Level.FINE, "Closing WorkloadAPI client");
+        LogGuard.run(() -> log.log(Level.FINE, "Closing WorkloadAPI client"));
         final List<Context.CancellableContext> contexts;
         synchronized (this) {
             if (closed) {
@@ -458,19 +461,19 @@ public final class DefaultWorkloadApiClient implements WorkloadApiClient {
 
         retryExecutor.shutdown();
         executorService.shutdown();
-        log.log(Level.INFO, "WorkloadAPI client is closed");
+        LogGuard.run(() -> log.log(Level.INFO, "WorkloadAPI client is closed"));
     }
 
     private static void awaitChannelTermination(final ManagedChannel channel) {
         if (awaitTermination(channel, CLOSE_TIMEOUT_MILLIS)) {
             return;
         }
-        log.log(Level.WARNING, "Workload API channel did not terminate within " + CLOSE_TIMEOUT_MILLIS
-                + " ms, shutting it down forcefully");
+        LogGuard.run(() -> log.log(Level.WARNING, "Workload API channel did not terminate within "
+                + CLOSE_TIMEOUT_MILLIS + " ms, shutting it down forcefully"));
         channel.shutdownNow();
         if (!awaitTermination(channel, FORCED_CLOSE_TIMEOUT_MILLIS)) {
-            log.log(Level.WARNING, "Workload API channel did not terminate within " + FORCED_CLOSE_TIMEOUT_MILLIS
-                    + " ms of the forced shutdown");
+            LogGuard.run(() -> log.log(Level.WARNING, "Workload API channel did not terminate within "
+                    + FORCED_CLOSE_TIMEOUT_MILLIS + " ms of the forced shutdown"));
         }
     }
 
