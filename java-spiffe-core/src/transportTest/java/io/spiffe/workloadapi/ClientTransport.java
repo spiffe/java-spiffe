@@ -38,8 +38,7 @@ import java.util.concurrent.TimeUnit;
  * <li>{@code tcp:}: an event loop group the client doesn't shut down, like grpc-netty's shared default group. A test
  * can hold the channel's close hook.</li>
  * <li>{@code unix:}: a kqueue or epoll group per channel, on the client's executor, shut down when the client
- * closes the channel, as in {@code grpc-netty-macos} and {@code grpc-netty-linux}. One event loop instead of
- * the platform default.</li>
+ * closes the channel, as in {@code grpc-netty-macos} and {@code grpc-netty-linux}.</li>
  * </ul>
  */
 final class ClientTransport implements AutoCloseable {

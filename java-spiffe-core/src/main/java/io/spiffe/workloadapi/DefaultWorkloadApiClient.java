@@ -616,6 +616,11 @@ public final class DefaultWorkloadApiClient implements WorkloadApiClient {
      * <code>executorService</code> A custom {@link ExecutorService} to configure the Grpc stubs and channels.
      * If it is not provided, an <code>Executors.newCachedThreadPool()</code> is used by default.
      * The executorService provided will be shutdown when the WorkloadApiClient instance is closed.
+     * For a {@code unix:} address, it must be able to run at least two tasks at the same time: the connection occupies
+     * one thread until the client is closed, and watcher callbacks need another. With a single thread, watchers receive
+     * neither updates nor errors while the client is open, and creating a source times out, or blocks if it has no
+     * timeout. Provide more threads if callbacks block, or if the executor runs other tasks or serves other clients,
+     * which occupy one thread each.
      * <p>
      * <code>retryExecutorService</code> A custom {@link ScheduledExecutorService} to schedule the retries to reconnect
      * to the Workload API. If it is not provided, an <code>Executors.newSingleThreadScheduledExecutor()</code> is used

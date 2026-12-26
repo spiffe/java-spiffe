@@ -32,7 +32,8 @@ public interface GrpcChannelProvider {
      * Socket Endpoint provided.
      *
      * @param address         URI representing the Workload API endpoint
-     * @param executorService the executor to configure the event loop group
+     * @param executorService the executor to configure the event loop group. Watcher callbacks run on it too, and it
+     *                        may have only two threads, so the event loops should occupy only one
      * @return an instance of a {@link ManagedChannelWrapper}
      */
     ManagedChannelWrapper newChannel(URI address, ExecutorService executorService);

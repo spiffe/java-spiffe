@@ -53,8 +53,10 @@ public final class MacOsAarch64GrpcChannelProvider implements GrpcChannelProvide
             throw new IllegalStateException("Operating System is not supported.");
         }
 
-        // nThreads = 0 -> use Netty default
-        KQueueEventLoopGroup eventLoopGroup = new KQueueEventLoopGroup(0, executorService);
+        // One event loop is enough for the client's connection. An event loop keeps a thread of the caller's executor
+        // once used, and gRPC moves to the next loop when it reconnects: with more loops, a small executor would run
+        // out of threads for the watcher callbacks.
+        KQueueEventLoopGroup eventLoopGroup = new KQueueEventLoopGroup(1, executorService);
         ManagedChannel managedChannel = NettyChannelBuilder.forAddress(new DomainSocketAddress(address.getPath()))
                 .eventLoopGroup(eventLoopGroup)
                 // avoid warning Unknown channel option 'SO_KEEPALIVE'
