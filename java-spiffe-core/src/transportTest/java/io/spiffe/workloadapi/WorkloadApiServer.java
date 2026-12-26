@@ -53,12 +53,12 @@ final class WorkloadApiServer implements AutoCloseable {
     private volatile CountDownLatch jwtSvidHold;
 
     private final EventLoopGroup group;
-    private final Server server;
+    private final NettyServerBuilder builder;
+    private volatile Server server;
     private final URI address;
     private final Path socketDir;
 
     private WorkloadApiServer(boolean unix) throws IOException {
-        NettyServerBuilder builder;
         if (unix) {
             socketDir = Files.createTempDirectory("wlapi");
             String socketPath = socketDir.resolve("api.sock").toString();
@@ -135,6 +135,18 @@ final class WorkloadApiServer implements AutoCloseable {
      */
     void holdJwtSvidRequests(CountDownLatch release) {
         jwtSvidHold = release;
+    }
+
+    /**
+     * Stops the server, which closes its streams and connections, and starts it again as an agent restart does. Only
+     * for {@code unix:}: a {@code tcp:} server would get another port.
+     */
+    void restart() throws IOException, InterruptedException {
+        server.shutdownNow();
+        if (!server.awaitTermination(5, TimeUnit.SECONDS)) {
+            throw new AssertionError("server not terminated");
+        }
+        server = builder.build().start();
     }
 
     void awaitOpenStreams(int expected, Duration timeout) throws InterruptedException {
