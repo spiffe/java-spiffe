@@ -137,5 +137,9 @@ The private key entry in the KeyStore is updated the same way. If any update fai
 writing the file, the live in-memory store keeps its previous entries, so a later successful write does not persist
 the failed update.
 
-Files are still written in place, so an I/O failure or crash during writing can leave a partial file. The KeyStore and
-TrustStore are written separately; the two files are not updated atomically together.
+Files are written in place. If a file can't grow, for example because there is no space, it is cut back to its old
+content. A file that doesn't load can still be left behind by a crash, by an I/O error while the old content is being
+overwritten, or if cutting the file back fails too. The Helper can't start with such a file: restore or delete it first.
+The KeyStore and TrustStore are written separately; the two files are not updated atomically together.
+
+The command exits when it can't write a file, and has to be started again.

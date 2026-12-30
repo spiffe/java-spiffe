@@ -131,7 +131,7 @@ class KeyStore {
     /**
      * Replaces all helper-managed authorities with the complete bundle set, including removing absent trust domains.
      * Changes are staged in a separate KeyStore and flushed once before becoming the live in-memory store.
-     * File writes remain in place, so an I/O failure can still leave a partial file.
+     * Files are written in place, see {@link KeyStoreFileWriter} for what a failure can leave behind.
      */
     void replaceAuthorityEntries(final List<AuthorityEntry> authorityEntries) throws KeyStoreException {
         update(replacement -> setAuthorityEntries(replacement, authorityEntries));
@@ -214,8 +214,8 @@ class KeyStore {
     }
 
     // Flush KeyStore to disk, to the configured keyStoreFilePath. The KeyStore is serialized to memory before the file
-    // is opened, so a store or encoding failure leaves the existing file as it was. An I/O failure while writing the
-    // bytes can still leave a partial file.
+    // is opened, so a store or encoding failure leaves the existing file as it was. KeyStoreFileWriter documents what an
+    // I/O failure can leave behind.
     private void flush(final java.security.KeyStore keyStore) throws KeyStoreException {
         try {
             KeyStoreFileWriter.write(keyStoreFilePath, outputStream -> keyStore.store(outputStream, keyStorePassword.toCharArray()));
