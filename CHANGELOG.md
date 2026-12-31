@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+* Add `X509Svid.idFromCertificate(X509Certificate)`, which returns the SPIFFE ID in the URI SAN of an X.509 certificate, like go-spiffe's `x509svid.IDFromCert`. The certificate must have exactly one `spiffe://` URI SAN holding a valid SPIFFE ID, otherwise it throws `CertificateException`.
+
 ### Fixed
 
 * Keep updates arriving when `ClientOptions.executorService` is a small fixed pool. Over `unix:`, each reconnect or failed connection attempt could occupy another of its threads, up to two per CPU core. Once none was left for callbacks, updates stopped without an error, and sources kept serving their last SVID and bundles. Each client now occupies one thread for its connection, so a pool of two is enough for one client. The default executor wasn't affected.

@@ -204,6 +204,26 @@ public class X509Svid {
     }
 
     /**
+     * Returns the SPIFFE ID of an X.509 certificate.
+     * <p>
+     * The certificate must contain exactly one URI SAN that starts with {@code spiffe://}, and its value must be a
+     * valid SPIFFE ID. URI SANs with another scheme are ignored.
+     * <p>
+     * Only the SPIFFE ID is extracted: the certificate is not verified against a trust bundle, and the other
+     * X.509-SVID requirements (for example key usage or CA flag) are not checked. Use {@link X509SvidValidator} to
+     * verify a certificate chain.
+     *
+     * @param certificate an X.509 certificate
+     * @return the {@link SpiffeId} in the URI SAN of the certificate
+     * @throws CertificateException if the certificate contains no SPIFFE ID, more than one SPIFFE ID, or an invalid
+     *                              SPIFFE ID, or if its SAN extension cannot be decoded
+     */
+    public static SpiffeId idFromCertificate(final X509Certificate certificate) throws CertificateException {
+        Objects.requireNonNull(certificate, "certificate must not be null");
+        return CertificateUtils.getSpiffeId(certificate);
+    }
+
+    /**
      * Returns the chain of certificates as an array of {@link X509Certificate}.
      *
      * @return the chain of certificates as an array of {@link X509Certificate}

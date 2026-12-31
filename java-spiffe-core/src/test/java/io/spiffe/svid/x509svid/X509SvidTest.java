@@ -372,6 +372,68 @@ class X509SvidTest {
         assertEquals("Path cannot have a trailing slash", exception.getCause().getCause().getMessage());
     }
 
+    @Test
+    void idFromCertificate_svidCertificate_returnsSpiffeId() throws Exception {
+        X509Svid x509Svid = X509Svid.load(Paths.get(toUri(certSingle)), Paths.get(toUri(keyRSA)));
+
+        SpiffeId spiffeId = X509Svid.idFromCertificate(x509Svid.getLeaf());
+
+        assertEquals(SpiffeId.parse("spiffe://example.org/workload-1"), spiffeId);
+    }
+
+    @Test
+    void idFromCertificate_spiffeIdAndOtherUriSan_returnsSpiffeId() throws Exception {
+        X509Certificate certificate = createLeafWithUriSans("spiffe://example.org/workload", "https://example.org/workload");
+
+        SpiffeId spiffeId = X509Svid.idFromCertificate(certificate);
+
+        assertEquals(SpiffeId.parse("spiffe://example.org/workload"), spiffeId);
+    }
+
+    @Test
+    void idFromCertificate_noUriSan_throwsCertificateException() throws Exception {
+        X509Certificate certificate = createLeafWithUriSans();
+
+        CertificateException exception = assertThrows(CertificateException.class, () -> X509Svid.idFromCertificate(certificate));
+
+        assertEquals("Certificate does not contain SPIFFE ID in the URI SAN", exception.getMessage());
+    }
+
+    @Test
+    void idFromCertificate_nonSpiffeUriSanOnly_throwsCertificateException() throws Exception {
+        X509Certificate certificate = createLeafWithUriSans("https://example.org/workload");
+
+        CertificateException exception = assertThrows(CertificateException.class, () -> X509Svid.idFromCertificate(certificate));
+
+        assertEquals("Certificate does not contain SPIFFE ID in the URI SAN", exception.getMessage());
+    }
+
+    @Test
+    void idFromCertificate_twoSpiffeIds_throwsCertificateException() throws Exception {
+        X509Certificate certificate = createLeafWithUriSans("spiffe://example.org/workload-1", "spiffe://example.org/workload-2");
+
+        CertificateException exception = assertThrows(CertificateException.class, () -> X509Svid.idFromCertificate(certificate));
+
+        assertEquals("Certificate contains multiple SPIFFE IDs", exception.getMessage());
+    }
+
+    @Test
+    void idFromCertificate_invalidSpiffeId_throwsCertificateException() throws Exception {
+        X509Certificate certificate = createLeafWithUriSans("spiffe://example.org/workload/");
+
+        CertificateException exception = assertThrows(CertificateException.class, () -> X509Svid.idFromCertificate(certificate));
+
+        assertEquals("Certificate contains invalid SPIFFE ID in the URI SAN", exception.getMessage());
+        assertInstanceOf(InvalidSpiffeIdException.class, exception.getCause());
+    }
+
+    @Test
+    void idFromCertificate_nullCertificate_throwsNullPointerException() {
+        NullPointerException exception = assertThrows(NullPointerException.class, () -> X509Svid.idFromCertificate(null));
+
+        assertEquals("certificate must not be null", exception.getMessage());
+    }
+
    @Test
     void parseRaw_leafWithMultipleUriSans_isRejected() throws Exception {
         CertAndKeyPair rootCa = createRootCA("C = US, O = SPIFFE", "spiffe://example.org");
@@ -552,6 +614,12 @@ class X509SvidTest {
 
         X509SvidException derException = assertThrows(X509SvidException.class, x509Svid::marshalRawPrivateKey);
         assertEquals("Private key could not be encoded as PKCS#8", derException.getMessage());
+    }
+
+    private static X509Certificate createLeafWithUriSans(String... uriSans) throws Exception {
+        CertAndKeyPair rootCa = createRootCA("C = US, O = SPIFFE", "spiffe://example.org");
+        return createCertificateWithUriSans("C = US, O = SPIRE", "C = US, O = SPIFFE", Arrays.asList(uriSans), rootCa, false)
+                .getCertificate();
     }
 
     private static void assertSameSvid(X509Svid expected, X509Svid actual) {
