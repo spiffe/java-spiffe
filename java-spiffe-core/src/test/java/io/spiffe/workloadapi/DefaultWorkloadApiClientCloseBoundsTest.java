@@ -16,6 +16,10 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.logging.Handler;
+import java.util.logging.Level;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -108,6 +112,65 @@ class DefaultWorkloadApiClientCloseBoundsTest {
         assertNull(closeError.get(), "close() threw");
         assertEquals(Arrays.asList("shutdown", "awaitTermination", "shutdownNow", "awaitTermination"),
                 channel.events);
+    }
+
+    @Test
+    void close_keepsTheInterruptStatus_whenItInterruptsALogHandler() throws Exception {
+        DefaultWorkloadApiClient client = newClient(new ScriptedChannel((ch, timeoutNanos) -> true));
+        AtomicBoolean interruptedAfterClose = new AtomicBoolean();
+        AtomicReference<Throwable> closeError = new AtomicReference<>();
+        Thread closer = new Thread(() -> {
+            Thread.currentThread().interrupt();
+            try {
+                client.close();
+            } catch (Throwable e) {
+                closeError.set(e);
+            }
+            interruptedAfterClose.set(Thread.currentThread().isInterrupted());
+        });
+        closer.setDaemon(true);
+
+        AtomicBoolean handlerInterrupted = new AtomicBoolean();
+        Handler handler = new Handler() {
+            @Override
+            public void publish(LogRecord record) {
+                if (Thread.currentThread() != closer) {
+                    return;
+                }
+                try {
+                    // Like a handler that waits for space in a queue: throws and clears the interrupt status.
+                    new CountDownLatch(1).await();
+                } catch (InterruptedException e) {
+                    handlerInterrupted.set(true);
+                    throw ThrowingLogging.<RuntimeException>unchecked(e);
+                }
+            }
+
+            @Override
+            public void flush() {
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+        Logger logger = Logger.getLogger(DefaultWorkloadApiClient.class.getName());
+        Level previousLevel = logger.getLevel();
+        // Only the last log call of close(), so that nothing after it can set the status again.
+        logger.setLevel(Level.INFO);
+        logger.addHandler(handler);
+        try {
+            closer.start();
+            closer.join(5000);
+        } finally {
+            logger.removeHandler(handler);
+            logger.setLevel(previousLevel);
+        }
+
+        assertFalse(closer.isAlive(), "close() didn't return");
+        assertNull(closeError.get(), "close() threw");
+        assertTrue(handlerInterrupted.get(), "the handler wasn't interrupted");
+        assertTrue(interruptedAfterClose.get(), "interrupt status lost");
     }
 
     private static DefaultWorkloadApiClient newClient(ScriptedChannel channel) {

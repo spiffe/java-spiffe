@@ -18,8 +18,16 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 
 import java.io.EOFException;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.function.Consumer;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -265,17 +273,22 @@ class StreamObserversTest {
         RetryHandler retryHandler = mock(RetryHandler.class);
         RuntimeException callbackError = new RuntimeException("watcher stopped");
         doThrow(callbackError).when(watcher).onError(any(Throwable.class));
+        Throwable denial = Status.PERMISSION_DENIED.asRuntimeException();
+        Logger logger = Logger.getLogger(StreamObservers.class.getName());
+        List<LogRecord> records = new ArrayList<>();
 
         Context.CancellableContext context = Context.current().withCancellation();
         try {
             StreamObserver<?> observer = newStreamObserver(watchType, watcher, retryHandler, context);
             deliverUpdate(watchType, observer);
+            logger.setFilter(records::add);
 
-            assertSame(callbackError, assertThrows(RuntimeException.class,
-                    () -> observer.onError(Status.PERMISSION_DENIED.asRuntimeException())));
+            assertSame(callbackError, assertThrows(RuntimeException.class, () -> observer.onError(denial)));
+            assertLostThenEnded(watchType, denial, records);
             verify(retryHandler, never()).shouldRetry();
             verify(retryHandler, never()).tryScheduleRetry(any(Runnable.class));
         } finally {
+            logger.setFilter(null);
             context.close();
         }
     }
@@ -406,17 +419,22 @@ class StreamObserversTest {
         RetryHandler retryHandler = mock(RetryHandler.class);
         when(retryHandler.shouldRetry()).thenReturn(false);
         Throwable retryError = Status.UNAVAILABLE.asRuntimeException();
+        Logger logger = Logger.getLogger(StreamObservers.class.getName());
+        List<LogRecord> records = new ArrayList<>();
 
         Context.CancellableContext cancellableContext = Context.current().withCancellation();
         try {
             StreamObserver<?> streamObserver =
                     newStreamObserver(watchType, watcher, retryHandler, cancellableContext);
+            logger.setFilter(records::add);
             streamObserver.onError(retryError);
 
             assertWatcherError(watcher, watchType, retryError);
+            assertLostThenEnded(watchType, retryError, records);
             verify(retryHandler).shouldRetry();
             verify(retryHandler, never()).tryScheduleRetry(any(Runnable.class));
         } finally {
+            logger.setFilter(null);
             cancellableContext.close();
         }
     }
@@ -430,17 +448,22 @@ class StreamObserversTest {
         when(retryHandler.shouldRetry()).thenReturn(true);
         when(retryHandler.tryScheduleRetry(any(Runnable.class))).thenReturn(false);
         Throwable retryError = Status.UNAVAILABLE.asRuntimeException();
+        Logger logger = Logger.getLogger(StreamObservers.class.getName());
+        List<LogRecord> records = new ArrayList<>();
 
         Context.CancellableContext cancellableContext = Context.current().withCancellation();
         try {
             StreamObserver<?> streamObserver =
                     newStreamObserver(watchType, watcher, retryHandler, cancellableContext);
+            logger.setFilter(records::add);
             streamObserver.onError(retryError);
 
             assertWatcherError(watcher, watchType, retryError);
+            assertLostThenEnded(watchType, retryError, records);
             verify(retryHandler).shouldRetry();
             verify(retryHandler).tryScheduleRetry(any(Runnable.class));
         } finally {
+            logger.setFilter(null);
             cancellableContext.close();
         }
     }
@@ -493,6 +516,65 @@ class StreamObserversTest {
         } finally {
             cancellableContext.close();
         }
+    }
+
+    @ParameterizedTest
+    @MethodSource("throwingLoggingCases")
+    void throwingLoggingDoesNotPreventRetryAfterAnError(WatchType watchType, ThrowingLogging.Kind loggingKind) {
+        assertRetriedWithThrowingLogging(watchType, loggingKind,
+                observer -> observer.onError(Status.UNAVAILABLE.asRuntimeException()));
+    }
+
+    @ParameterizedTest
+    @MethodSource("throwingLoggingCases")
+    void throwingLoggingDoesNotPreventRetryAfterCompletion(WatchType watchType, ThrowingLogging.Kind loggingKind) {
+        assertRetriedWithThrowingLogging(watchType, loggingKind, StreamObserver::onCompleted);
+    }
+
+    @ParameterizedTest
+    @MethodSource("throwingLoggingCases")
+    @SuppressWarnings("rawtypes")
+    void throwingLoggingDoesNotPreventTerminalError(WatchType watchType, ThrowingLogging.Kind loggingKind) {
+        Watcher watcher = mock(Watcher.class);
+        RetryHandler retryHandler = mock(RetryHandler.class);
+        Throwable terminalError = Status.INVALID_ARGUMENT.asRuntimeException();
+
+        Context.CancellableContext context = Context.current().withCancellation();
+        try (ThrowingLogging logging = new ThrowingLogging(loggingKind)) {
+            newStreamObserver(watchType, watcher, retryHandler, context).onError(terminalError);
+
+            logging.assertThrew();
+            assertWatcherError(watcher, watchType, terminalError);
+            verify(retryHandler, never()).tryScheduleRetry(any(Runnable.class));
+        } finally {
+            context.close();
+        }
+    }
+
+    @SuppressWarnings("rawtypes")
+    private void assertRetriedWithThrowingLogging(
+            WatchType watchType, ThrowingLogging.Kind loggingKind, Consumer<StreamObserver<?>> endOfStream) {
+        Watcher watcher = mock(Watcher.class);
+        RetryHandler retryHandler = mock(RetryHandler.class);
+        when(retryHandler.shouldRetry()).thenReturn(true);
+        when(retryHandler.tryScheduleRetry(any(Runnable.class))).thenReturn(true);
+
+        Context.CancellableContext context = Context.current().withCancellation();
+        try (ThrowingLogging logging = new ThrowingLogging(loggingKind)) {
+            endOfStream.accept(newStreamObserver(watchType, watcher, retryHandler, context));
+
+            logging.assertThrew();
+            verify(retryHandler).tryScheduleRetry(any(Runnable.class));
+            verify(watcher, never()).onError(any(Throwable.class));
+        } finally {
+            context.close();
+        }
+    }
+
+    private static Stream<Arguments> throwingLoggingCases() {
+        return Stream.of(WatchType.values())
+                .flatMap(watchType -> Stream.of(ThrowingLogging.Kind.values())
+                        .map(loggingKind -> Arguments.of(watchType, loggingKind)));
     }
 
     private static Stream<Arguments> retryFailureCases() {
@@ -562,6 +644,16 @@ class StreamObserversTest {
         }
     }
 
+    // The lines of a watch that ends although its error is retryable. The first line is logged before the retry is
+    // scheduled, so it must not promise a reconnection.
+    private static void assertLostThenEnded(WatchType watchType, Throwable cause, List<LogRecord> records) {
+        assertEquals(Arrays.asList(
+                "WARNING: " + watchType.logName + " stream lost. Repeated failures with the same cause are logged at FINE",
+                "SEVERE: " + watchType.logName + " watch ended, no further updates will arrive"),
+                records.stream().map(r -> r.getLevel() + ": " + r.getMessage()).collect(Collectors.toList()));
+        records.forEach(record -> assertSame(cause, record.getThrown()));
+    }
+
     @SuppressWarnings("rawtypes")
     private void assertWatcherError(Watcher watcher, WatchType watchType, Throwable cause) {
         ArgumentCaptor<Throwable> errorCaptor = ArgumentCaptor.forClass(Throwable.class);
@@ -572,13 +664,15 @@ class StreamObserversTest {
     }
 
     private enum WatchType {
-        X509_CONTEXT(X509ContextException.class),
-        X509_BUNDLES(X509BundleException.class),
-        JWT_BUNDLES(JwtBundleException.class);
+        X509_CONTEXT("X.509 context", X509ContextException.class),
+        X509_BUNDLES("X.509 bundles", X509BundleException.class),
+        JWT_BUNDLES("JWT bundles", JwtBundleException.class);
 
+        private final String logName;
         private final Class<? extends Throwable> errorType;
 
-        WatchType(Class<? extends Throwable> errorType) {
+        WatchType(String logName, Class<? extends Throwable> errorType) {
+            this.logName = logName;
             this.errorType = errorType;
         }
     }

@@ -8,6 +8,8 @@ import io.spiffe.helper.exception.KeyStoreHelperException;
 import io.spiffe.internal.CertificateUtils;
 import io.spiffe.spiffeid.SpiffeId;
 import io.spiffe.spiffeid.TrustDomain;
+import io.spiffe.svid.x509svid.X509Svid;
+import io.spiffe.utils.CertAndKeyPair;
 import io.spiffe.utils.X509CertificateTestUtils;
 import io.spiffe.workloadapi.Address;
 import io.spiffe.workloadapi.Watcher;
@@ -17,12 +19,15 @@ import org.apache.commons.lang3.RandomStringUtils;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.MockedStatic;
 import uk.org.webcompere.systemstubs.environment.EnvironmentVariables;
 
+import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -36,15 +41,34 @@ import java.security.UnrecoverableKeyException;
 import java.security.cert.Certificate;
 import java.security.cert.CertificateException;
 import java.security.cert.X509Certificate;
+import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.logging.Filter;
+import java.util.logging.Handler;
+import java.util.logging.Level;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
+import java.util.logging.SimpleFormatter;
+import java.util.logging.StreamHandler;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -71,6 +95,7 @@ class KeyStoreHelperTest {
 
     @AfterEach
     void tearDown() {
+        Thread.interrupted();
         deleteFile(keyStoreFilePath);
         deleteFile(trustStoreFilePath);
     }
@@ -472,6 +497,307 @@ class KeyStoreHelperTest {
             assertEquals("Error running KeyStoreHelper", e.getMessage());
             assertEquals("Testing exception", e.getCause().getCause().getMessage());
         }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void testRun_throwingLogging_storesTheUpdateAndCloses(boolean fromFilter) throws Exception {
+        KeyStoreHelper.KeyStoreOptions options = getKeyStoreValidOptions(workloadApiClient);
+
+        runWithThrowingLogging(fromFilter, () -> {
+            try (KeyStoreHelper helper = KeyStoreHelper.create(options)) {
+                helper.run(false);
+            }
+        });
+
+        checkPrivateKeyEntry(keyStoreFilePath, "keystore123", "keypass123", KeyStoreType.getDefaultType(), "other_alias");
+        assertFalse(Thread.currentThread().isInterrupted());
+    }
+
+    @Test
+    void testRun_interruptedLogging_storesTheUpdateAndKeepsTheInterruptStatus() throws Exception {
+        KeyStoreHelper.KeyStoreOptions options = getKeyStoreValidOptions(workloadApiClient);
+
+        runWithThrowingLogging(false, new InterruptedException(), () -> {
+            try (KeyStoreHelper helper = KeyStoreHelper.create(options)) {
+                helper.run(false);
+            }
+        });
+
+        assertTrue(Thread.interrupted(), "interrupt status lost");
+        checkPrivateKeyEntry(keyStoreFilePath, "keystore123", "keypass123", KeyStoreType.getDefaultType(), "other_alias");
+    }
+
+    // A log handler interrupts the watch's thread, and the next update runs on the same thread. Writing through a stream
+    // only fails this test on Java 8: recent versions ignore interrupts there.
+    @Test
+    void testRun_interruptedLogging_storesTheNextUpdate() throws Exception {
+        X509Context first = workloadApiClient.fetchX509Context();
+        X509Context second = newX509Context(2);
+        KeyStoreHelper.KeyStoreOptions options = getKeyStoreValidOptions(new WorkloadApiClientStub() {
+            @Override
+            public void watchX509Context(Watcher<X509Context> watcher) {
+                watcher.onUpdate(first);
+                watcher.onUpdate(second);
+            }
+        });
+
+        runWithThrowingLogging(false, new InterruptedException(), () -> {
+            try (KeyStoreHelper helper = KeyStoreHelper.create(options)) {
+                helper.run(false);
+            }
+        });
+
+        assertTrue(Thread.interrupted(), "interrupt status lost");
+        assertStored(second, second);
+        // A restarted helper can load the files.
+        KeyStoreHelper.create(options).close();
+    }
+
+    // The key store is written first, so the trust store isn't written when that fails.
+    @Test
+    void testRun_failedKeyStoreWrite_keepsBothStoresUntilTheNextUpdate() throws Exception {
+        FaultyFileSystem fileSystem = new FaultyFileSystem();
+        FailedWrite result = runWithFailedWrite(fileSystem, new FaultyFileSystem(), fileSystem);
+
+        assertArrayEquals(result.keyStoreBefore, result.keyStoreAfter);
+        assertArrayEquals(result.trustStoreBefore, result.trustStoreAfter);
+    }
+
+    // The key store is already written by then, so the files hold different updates until the next one.
+    @Test
+    void testRun_failedTrustStoreWrite_keepsTheTrustStoreUntilTheNextUpdate() throws Exception {
+        FaultyFileSystem fileSystem = new FaultyFileSystem();
+        FailedWrite result = runWithFailedWrite(new FaultyFileSystem(), fileSystem, fileSystem);
+
+        assertArrayEquals(result.keyStoreFailedUpdate.getEncoded(), result.keyStoreCertificateAfter.getEncoded());
+        assertArrayEquals(result.trustStoreBefore, result.trustStoreAfter);
+    }
+
+    // Runs a helper that stores an update, has no space for the next one and gets another one once there is space.
+    // Checks how the failure is reported, and that the last update is stored in both files.
+    private FailedWrite runWithFailedWrite(FaultyFileSystem keyStoreFileSystem, FaultyFileSystem trustStoreFileSystem,
+                                           FaultyFileSystem fullFileSystem) throws Exception {
+        keyStoreFilePath = tempDirectory.resolve("keystore");
+        trustStoreFilePath = tempDirectory.resolve("truststore");
+        Path limited = fullFileSystem == keyStoreFileSystem ? keyStoreFilePath : trustStoreFilePath;
+        X509Context first = workloadApiClient.fetchX509Context();
+        X509Context rejected = newX509Context(2);
+        X509Context last = newX509Context(3);
+        FailedWrite result = new FailedWrite();
+        AtomicReference<Watcher<X509Context>> watch = new AtomicReference<>();
+        WorkloadApiClient client = new WorkloadApiClientStub() {
+            @Override
+            public void watchX509Context(Watcher<X509Context> watcher) {
+                watch.set(watcher);
+                watcher.onUpdate(first);
+                try {
+                    result.keyStoreBefore = Files.readAllBytes(keyStoreFilePath);
+                    result.trustStoreBefore = Files.readAllBytes(trustStoreFilePath);
+                    fullFileSystem.limitFileSize(Files.size(limited));
+                } catch (IOException e) {
+                    throw new IllegalStateException(e);
+                }
+                watcher.onUpdate(rejected);
+            }
+        };
+        KeyStoreHelper.KeyStoreOptions options = KeyStoreHelper.KeyStoreOptions.builder()
+                .keyStorePath(keyStoreFileSystem.wrap(keyStoreFilePath)).keyStorePass("keystore123")
+                .trustStorePath(trustStoreFileSystem.wrap(trustStoreFilePath)).trustStorePass("truststore123")
+                .keyPass("keypass123").workloadApiClient(client).build();
+        List<LogRecord> severe = new ArrayList<>();
+        Logger logger = Logger.getLogger(KeyStoreHelper.class.getName());
+        logger.setFilter(record -> {
+            if (record.getLevel() == Level.SEVERE) {
+                severe.add(record);
+            }
+            return true;
+        });
+
+        try (KeyStoreHelper helper = KeyStoreHelper.create(options)) {
+            KeyStoreHelperException thrown = assertThrows(KeyStoreHelperException.class, () -> helper.run(true));
+
+            Throwable writeError = thrown.getCause().getCause();
+            assertInstanceOf(KeyStoreException.class, writeError);
+            assertEquals("No space left on device", writeError.getCause().getMessage());
+            assertEquals(1, severe.size());
+            assertEquals(writeError.getMessage(), severe.get(0).getMessage());
+            result.keyStoreAfter = Files.readAllBytes(keyStoreFilePath);
+            result.trustStoreAfter = Files.readAllBytes(trustStoreFilePath);
+            result.keyStoreFailedUpdate = rejected.getDefaultSvid().getChainArray()[0];
+            // Only loads when the file isn't cut off.
+            result.keyStoreCertificateAfter = load(keyStoreFilePath, "keystore123").getCertificate("spiffe");
+
+            // The watch is still open after run has failed.
+            fullFileSystem.removeLimit();
+            watch.get().onUpdate(last);
+            assertStored(last, last);
+            assertEquals(1, severe.size());
+        } finally {
+            logger.setFilter(null);
+        }
+        return result;
+    }
+
+    // The thread that writes a file can't be created, here because of a thread local of the thread that delivers the
+    // update. Nothing has been written then, and run has to fail instead of waiting forever.
+    @ParameterizedTest
+    @ValueSource(classes = {SecurityException.class, OutOfMemoryError.class})
+    void testRun_noThreadToWrite_failsAndKeepsBothStoresUntilTheNextUpdate(Class<? extends Throwable> type)
+            throws Exception {
+        Throwable failure = type.getConstructor(String.class).newInstance("no thread");
+        InheritableThreadLocal<Boolean> rejectThreads = new InheritableThreadLocal<Boolean>() {
+            @Override
+            protected Boolean childValue(Boolean parentValue) {
+                throw KeyStoreHelperTest.<RuntimeException>unchecked(failure);
+            }
+        };
+        X509Context last = newX509Context(2);
+        FailedWrite result = new FailedWrite();
+        AtomicReference<Watcher<X509Context>> watch = new AtomicReference<>();
+        KeyStoreHelper.KeyStoreOptions options = getKeyStoreValidOptions(new WorkloadApiClientStub() {
+            @Override
+            public void watchX509Context(Watcher<X509Context> watcher) {
+                watch.set(watcher);
+                Thread callbacks = new Thread(() -> {
+                    watcher.onUpdate(fetchX509Context());
+                    try {
+                        result.keyStoreBefore = Files.readAllBytes(keyStoreFilePath);
+                        result.trustStoreBefore = Files.readAllBytes(trustStoreFilePath);
+                    } catch (IOException e) {
+                        throw new IllegalStateException(e);
+                    }
+                    rejectThreads.set(true);
+                    watcher.onUpdate(last);
+                });
+                callbacks.setDaemon(true);
+                callbacks.start();
+            }
+        });
+
+        try (KeyStoreHelper helper = KeyStoreHelper.create(options)) {
+            KeyStoreHelperException thrown = assertTimeoutPreemptively(Duration.ofSeconds(5),
+                    () -> assertThrows(KeyStoreHelperException.class, () -> helper.run(true)));
+
+            Throwable writeError = thrown.getCause().getCause();
+            assertInstanceOf(KeyStoreException.class, writeError);
+            assertInstanceOf(IOException.class, writeError.getCause());
+            assertSame(failure, writeError.getCause().getCause());
+            assertArrayEquals(result.keyStoreBefore, Files.readAllBytes(keyStoreFilePath));
+            assertArrayEquals(result.trustStoreBefore, Files.readAllBytes(trustStoreFilePath));
+
+            watch.get().onUpdate(last);
+            assertStored(last, last);
+        }
+    }
+
+    private static final class FailedWrite {
+        private byte[] keyStoreBefore;
+        private byte[] trustStoreBefore;
+        private byte[] keyStoreAfter;
+        private byte[] trustStoreAfter;
+        private Certificate keyStoreFailedUpdate;
+        private Certificate keyStoreCertificateAfter;
+    }
+
+    private void assertStored(X509Context identity, X509Context trust) throws Exception {
+        KeyStore keyStore = load(keyStoreFilePath, "keystore123");
+        String alias = Collections.list(keyStore.aliases()).get(0);
+        assertArrayEquals(identity.getDefaultSvid().getChainArray(), keyStore.getCertificateChain(alias));
+
+        KeyStore trustStore = load(trustStoreFilePath, "truststore123");
+        Set<Certificate> authorities = new HashSet<>();
+        for (String authority : Collections.list(trustStore.aliases())) {
+            authorities.add(trustStore.getCertificate(authority));
+        }
+        assertEquals(trust.getX509BundleSet().getBundleForTrustDomain(TrustDomain.parse("example.org")).getX509Authorities(),
+                authorities);
+    }
+
+    private static KeyStore load(Path path, String password) throws Exception {
+        KeyStore keyStore = KeyStore.getInstance(KeyStoreType.getDefaultType().value());
+        try (InputStream input = Files.newInputStream(path)) {
+            keyStore.load(input, password.toCharArray());
+        }
+        return keyStore;
+    }
+
+    // An SVID with intermediates and a bundle with several authorities: the stores grow with the size.
+    private static X509Context newX509Context(int size) throws Exception {
+        Set<X509Certificate> authorities = new HashSet<>();
+        CertAndKeyPair issuer = null;
+        for (int i = 0; i < size; i++) {
+            issuer = X509CertificateTestUtils.createRootCA("CN=Root CA " + i, "spiffe://example.org");
+            authorities.add(issuer.getCertificate());
+        }
+        ByteArrayOutputStream chain = new ByteArrayOutputStream();
+        String issuerSubject = "CN=Root CA " + (size - 1);
+        List<X509Certificate> certificates = new ArrayList<>();
+        for (int i = 0; i < size; i++) {
+            String subject = "CN=Intermediate " + i;
+            issuer = X509CertificateTestUtils.createCertificate(subject, issuerSubject, "spiffe://example.org", issuer, true);
+            certificates.add(0, issuer.getCertificate());
+            issuerSubject = subject;
+        }
+        CertAndKeyPair leaf = X509CertificateTestUtils.createCertificate(
+                "CN=Workload", issuerSubject, "spiffe://example.org/workload-server", issuer, false);
+        certificates.add(0, leaf.getCertificate());
+        for (X509Certificate certificate : certificates) {
+            chain.write(certificate.getEncoded());
+        }
+        X509Svid svid = X509Svid.parseRaw(chain.toByteArray(), leaf.getKeyPair().getPrivate().getEncoded());
+        return X509Context.of(Collections.singletonList(svid),
+                X509BundleSet.of(Collections.singleton(new X509Bundle(TrustDomain.parse("example.org"), authorities))));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void testRun_throwingLogging_reportsTheWatchError(boolean fromFilter) throws Exception {
+        KeyStoreHelper.KeyStoreOptions options = getKeyStoreValidOptions(newAsyncErrorClient());
+
+        runWithThrowingLogging(fromFilter, () -> {
+            try (KeyStoreHelper helper = KeyStoreHelper.create(options)) {
+                KeyStoreHelperException e = assertTimeoutPreemptively(Duration.ofSeconds(5),
+                        () -> assertThrows(KeyStoreHelperException.class, () -> helper.run(true)));
+                assertEquals("Testing exception", e.getCause().getCause().getMessage());
+            }
+        });
+    }
+
+    // Runs the code while every log call of KeyStoreHelper throws: an unchecked exception from a filter, or a checked
+    // one from a handler, as Kotlin or Scala code can.
+    private static void runWithThrowingLogging(boolean fromFilter, Executable code) {
+        runWithThrowingLogging(fromFilter,
+                fromFilter ? new IllegalStateException("logging failed") : new IOException("logging failed"), code);
+    }
+
+    private static void runWithThrowingLogging(boolean fromFilter, Exception exception, Executable code) {
+        Logger logger = Logger.getLogger(KeyStoreHelper.class.getName());
+        AtomicInteger thrown = new AtomicInteger();
+        Filter filter = record -> {
+            thrown.incrementAndGet();
+            throw KeyStoreHelperTest.<RuntimeException>unchecked(exception);
+        };
+        // A handler throws from its own filter when publish checks it.
+        Handler handler = new StreamHandler(new ByteArrayOutputStream(), new SimpleFormatter());
+        handler.setFilter(filter);
+        if (fromFilter) {
+            logger.setFilter(filter);
+        } else {
+            logger.addHandler(handler);
+        }
+        try {
+            assertDoesNotThrow(code);
+        } finally {
+            logger.setFilter(null);
+            logger.removeHandler(handler);
+        }
+        assertTrue(thrown.get() > 0, "nothing was logged");
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <E extends Throwable> E unchecked(Throwable t) throws E {
+        throw (E) t;
     }
 
     @Test
