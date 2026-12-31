@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+* Add `SpiffeKeyManagerFactory.forSource(X509SvidSource)` and `SpiffeTrustManagerFactory.forSource(BundleSource<X509Bundle>, SpiffeIdVerifier)`, which return a `KeyManagerFactory` and a `TrustManagerFactory` backed by the given source and verifier, for APIs that accept only factories, such as Netty's `SslContextBuilder`. Unlike the factories obtained with `getInstance("Spiffe")`, they don't use `X509SourceManager` or the `ssl.spiffe.accept` and `ssl.spiffe.acceptAll` properties.
+
 ### Fixed
 
 * Keep updates arriving when `ClientOptions.executorService` is a small fixed pool. Over `unix:`, each reconnect or failed connection attempt could occupy another of its threads, up to two per CPU core. Once none was left for callbacks, updates stopped without an error, and sources kept serving their last SVID and bundles. Each client now occupies one thread for its connection, so a pool of two is enough for one client. The default executor wasn't affected.
