@@ -12,8 +12,10 @@ import io.spiffe.workloadapi.X509Source;
 
 import javax.net.ssl.ManagerFactoryParameters;
 import javax.net.ssl.TrustManager;
+import javax.net.ssl.TrustManagerFactory;
 import javax.net.ssl.TrustManagerFactorySpi;
 import java.security.KeyStore;
+import java.security.Provider;
 import java.util.Set;
 import java.util.function.Supplier;
 
@@ -41,6 +43,34 @@ public class SpiffeTrustManagerFactory extends TrustManagerFactorySpi {
 
     private static final Supplier<Set<SpiffeId>> DEFAULT_SPIFFE_ID_SET_SUPPLIER =
             () -> SpiffeIdUtils.toSetOfSpiffeIds(EnvironmentUtils.getProperty(SSL_SPIFFE_ACCEPT_PROPERTY));
+
+    private static final Provider PROVIDER = new SpiffeProvider();
+
+    /**
+     * Creates a {@link TrustManagerFactory} whose trust managers are backed by the given X.509 bundle source and
+     * SPIFFE ID verifier, for APIs that accept a {@link TrustManagerFactory} rather than trust managers or an
+     * {@link javax.net.ssl.SSLContext}.
+     * <p>
+     * Unlike a factory obtained with {@code TrustManagerFactory.getInstance("Spiffe")}, the returned factory does not
+     * use the source handled by the {@link X509SourceManager}, nor the {@code ssl.spiffe.accept} and
+     * {@code ssl.spiffe.acceptAll} properties. Its {@code getTrustManagers()} method returns an array holding one
+     * {@link SpiffeTrustManager} backed by the given source and verifier, the same instance on every call. Its
+     * {@code init} methods do not need to be called; calls are accepted and their arguments are ignored.
+     * <p>
+     * An {@link javax.net.ssl.SSLContext} built from these managers does not validate the peer on resumed sessions;
+     * the contexts returned by {@link SpiffeSslContextFactory} do.
+     *
+     * @param x509BundleSource a source of X.509 bundles
+     * @param spiffeIdVerifier a verifier of the SPIFFE ID presented by a peer, for example
+     *                         {@link SpiffeIdVerifier#acceptAny()} to accept any SPIFFE ID
+     * @return a {@link TrustManagerFactory} of algorithm {@value SpiffeProviderConstants#ALGORITHM} backed by the
+     * given source and verifier
+     * @throws NullPointerException if the source or the verifier is null
+     */
+    public static TrustManagerFactory forSource(BundleSource<X509Bundle> x509BundleSource,
+                                                SpiffeIdVerifier spiffeIdVerifier) {
+        return new SourceTrustManagerFactory(new SpiffeTrustManager(x509BundleSource, spiffeIdVerifier));
+    }
 
     /**
      * Creates a {@link TrustManager} initialized with the {@link DefaultX509Source} instance
@@ -133,5 +163,28 @@ public class SpiffeTrustManagerFactory extends TrustManagerFactorySpi {
     @Override
     protected void engineInit(final ManagerFactoryParameters managerFactoryParameters) {
         // no implementation needed
+    }
+
+    // TrustManagerFactory has only a protected constructor.
+    private static final class SourceTrustManagerFactory extends TrustManagerFactory {
+
+        SourceTrustManagerFactory(final SpiffeTrustManager trustManager) {
+            super(new TrustManagerFactorySpi() {
+                @Override
+                protected void engineInit(final KeyStore keyStore) {
+                    // the trust manager is bound to its source and verifier
+                }
+
+                @Override
+                protected void engineInit(final ManagerFactoryParameters managerFactoryParameters) {
+                    // the trust manager is bound to its source and verifier
+                }
+
+                @Override
+                protected TrustManager[] engineGetTrustManagers() {
+                    return new TrustManager[]{trustManager};
+                }
+            }, PROVIDER, SpiffeProviderConstants.ALGORITHM);
+        }
     }
 }
